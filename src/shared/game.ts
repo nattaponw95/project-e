@@ -1,0 +1,241 @@
+// Game rules. No I/O and no clock: the server calls step() once per tick, so everything here is testable.
+
+export const W = 13;
+export const H = 11;
+export const TICKS_PER_SECOND = 20;
+/** Player positions are integers in units of 1/100 tile; a multiple of UNIT is a tile centre. */
+export const UNIT = 100;
+export const FUSE_TICKS = 3 * TICKS_PER_SECOND;
+export const FLAME_TICKS = TICKS_PER_SECOND / 2;
+export const SQUEEZE_START = 120 * TICKS_PER_SECOND;
+export const SQUEEZE_EVERY = 4;
+export const WINS_NEEDED = 3;
+
+const START = { bombs: 1, range: 2, speed: 18 };
+const MAX = { bombs: 8, range: 8, speed: 33 };
+const SPEED_STEP = 3;
+const BLOCK_CHANCE = 0.75;
+const ITEM_CHANCE = 0.35;
+/** How far off a lane a player may be (in units) and still be slid around the corner. */
+const CORNER_ASSIST = 25;
+
+export const Cell = { Empty: 0, Wall: 1, Block: 2 } as const;
+export type Item = "bomb" | "range" | "speed";
+export type Dir = "up" | "down" | "left" | "right";
+export interface Input { dir: Dir | null; bomb: boolean }
+
+export interface Player {
+  /** Seat in the room, 0-3. Also decides colour. */
+  id: number;
+  x: number;
+  y: number;
+  alive: boolean;
+  bombs: number;
+  range: number;
+  speed: number;
+}
+export interface Bomb { tile: number; owner: number; range: number; fuse: number }
+
+/** Plain JSON, so the server can send it as is. Tiles are indexed y * W + x. */
+export interface Round {
+  tick: number;
+  cells: number[];
+  items: (Item | null)[];
+  /** Ticks of fire left on each tile. */
+  flames: number[];
+  players: Player[];
+  bombs: Bomb[];
+  over: boolean;
+  /** Set once over; null means a draw. */
+  winner: number | null;
+}
+
+const DELTA: Record<Dir, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const ITEMS: readonly Item[] = ["bomb", "range", "speed"];
+// Opposite corners first, so two players start far apart.
+const SPAWNS = [[0, 0], [W - 1, H - 1], [W - 1, 0], [0, H - 1]] as const;
+
+export const tileAt = (x: number, y: number) => y * W + x;
+export const playerTile = (p: Player) => tileAt(Math.round(p.x / UNIT), Math.round(p.y / UNIT));
+const inside = (x: number, y: number) => x >= 0 && x < W && y >= 0 && y < H;
+const isPillar = (x: number, y: number) => x % 2 === 1 && y % 2 === 1;
+
+/** Tiles in the order walls fall: clockwise from the top left, spiralling inwards. */
+export const SQUEEZE_ORDER: readonly number[] = (() => {
+  const order: number[] = [];
+  const add = (x: number, y: number) => { if (!isPillar(x, y)) order.push(tileAt(x, y)); };
+  for (let l = 0, t = 0, r = W - 1, b = H - 1; l <= r && t <= b; l++, t++, r--, b--) {
+    for (let x = l; x <= r; x++) add(x, t);
+    for (let y = t + 1; y <= b; y++) add(r, y);
+    if (b > t) for (let x = r - 1; x >= l; x--) add(x, b);
+    if (r > l) for (let y = b - 1; y > t; y--) add(l, y);
+  }
+  return order;
+})();
+
+export function createRound(ids: readonly number[], rng: () => number = Math.random): Round {
+  const cells = Array.from({ length: W * H }, (_, i) => {
+    const x = i % W, y = Math.floor(i / W);
+    if (isPillar(x, y)) return Cell.Wall;
+    // The corner and its two neighbours stay clear: enough to drop a first bomb and step round the corner.
+    if (SPAWNS.some(([sx, sy]) => Math.abs(x - sx) + Math.abs(y - sy) <= 1)) return Cell.Empty;
+    return rng() < BLOCK_CHANCE ? Cell.Block : Cell.Empty;
+  });
+  return {
+    tick: 0,
+    cells,
+    items: cells.map(() => null),
+    flames: cells.map(() => 0),
+    players: ids.map((id, i) => ({ id, x: SPAWNS[i]![0] * UNIT, y: SPAWNS[i]![1] * UNIT, alive: true, ...START })),
+    bombs: [],
+    over: false,
+    winner: null,
+  };
+}
+
+/** Advances the round by one tick, in place. `inputs` is keyed by player id. */
+export function step(r: Round, inputs: Readonly<Record<number, Input | undefined>>, rng: () => number = Math.random) {
+  if (r.over) return;
+  r.tick++;
+  r.flames = r.flames.map((f) => Math.max(0, f - 1));
+
+  for (const p of r.players) {
+    const input = inputs[p.id];
+    if (!p.alive) continue;
+    if (input?.bomb) placeBomb(r, p);
+    if (input?.dir) move(r, p, input.dir);
+    pickUp(r, p);
+  }
+
+  for (const b of r.bombs) b.fuse--;
+  explode(r, rng);
+  squeeze(r);
+
+  for (const p of r.players) if (r.flames[playerTile(p)]) p.alive = false;
+  finishIfDecided(r);
+}
+
+/** For a player who disconnects mid-round. */
+export function kill(r: Round, id: number) {
+  const p = r.players.find((p) => p.id === id);
+  if (!p || r.over) return;
+  p.alive = false;
+  finishIfDecided(r);
+}
+
+/** Adds the round to the tally. Returns the match winner once someone has enough wins. */
+export function scoreRound(wins: Record<number, number>, r: Round): number | null {
+  if (r.winner === null) return null;
+  wins[r.winner] = (wins[r.winner] ?? 0) + 1;
+  return wins[r.winner]! >= WINS_NEEDED ? r.winner : null;
+}
+
+function finishIfDecided(r: Round) {
+  const alive = r.players.filter((p) => p.alive);
+  if (alive.length > 1) return;
+  r.over = true;
+  r.winner = alive[0]?.id ?? null;
+}
+
+function placeBomb(r: Round, p: Player) {
+  const tile = playerTile(p);
+  if (r.bombs.some((b) => b.tile === tile)) return;
+  if (r.bombs.filter((b) => b.owner === p.id).length >= p.bombs) return;
+  r.bombs.push({ tile, owner: p.id, range: p.range, fuse: FUSE_TICKS });
+}
+
+function pickUp(r: Round, p: Player) {
+  const tile = playerTile(p);
+  const item = r.items[tile];
+  if (!item) return;
+  r.items[tile] = null;
+  if (item === "bomb") p.bombs = Math.min(MAX.bombs, p.bombs + 1);
+  if (item === "range") p.range = Math.min(MAX.range, p.range + 1);
+  if (item === "speed") p.speed = Math.min(MAX.speed, p.speed + SPEED_STEP);
+}
+
+/** Only entering a tile is checked, so a player can always walk off the bomb they are standing on. */
+const canEnter = (r: Round, x: number, y: number) =>
+  inside(x, y) && r.cells[tileAt(x, y)] === Cell.Empty && !r.bombs.some((b) => b.tile === tileAt(x, y));
+
+/**
+ * Pillars leave only straight lanes, so a player is always centred on at least one axis.
+ * Turning therefore means sliding to the lane's centre first, then moving along it.
+ */
+function move(r: Round, p: Player, dir: Dir) {
+  const [dx, dy] = DELTA[dir];
+  const along = dx ? "x" : "y";
+  const across = dx ? "y" : "x";
+  const sign = dx + dy;
+
+  for (let budget = p.speed; budget > 0;) {
+    const tx = Math.round(p.x / UNIT), ty = Math.round(p.y / UNIT);
+    const open = canEnter(r, tx + dx, ty + dy);
+    const off = p[across] - (dx ? ty : tx) * UNIT;
+
+    if (off) {
+      const side = Math.sign(off);
+      let target = p[across] - off;
+      if (!open) {
+        // Blocked straight ahead: go round the corner if the player is already leaning that way.
+        const nx = tx + (dx ? 0 : side), ny = ty + (dx ? side : 0);
+        if (Math.abs(off) < CORNER_ASSIST || !canEnter(r, nx, ny) || !canEnter(r, nx + dx, ny + dy)) return;
+        target += side * UNIT;
+      }
+      const slide = Math.min(budget, Math.abs(target - p[across]));
+      p[across] += Math.sign(target - p[across]) * slide;
+      budget -= slide;
+      continue;
+    }
+
+    const past = (p[along] - (dx ? tx : ty) * UNIT) * sign; // how far beyond this tile's centre
+    const room = open ? UNIT - past : -past;
+    if (room <= 0) return;
+    const go = Math.min(budget, room);
+    p[along] += sign * go;
+    budget -= go;
+  }
+}
+
+function explode(r: Round, rng: () => number) {
+  // A bomb goes off when its fuse ends or when it sits in fire left by an earlier blast.
+  const queue = r.bombs.filter((b) => b.fuse <= 0 || r.flames[b.tile]);
+  if (!queue.length) return;
+  const burning = new Set<number>();
+
+  // Blocks are removed only afterwards, so bombs going off together all stop at the same block.
+  for (const bomb of queue) {
+    burning.add(bomb.tile);
+    const bx = bomb.tile % W, by = Math.floor(bomb.tile / W);
+    for (const [dx, dy] of Object.values(DELTA)) {
+      for (let n = 1; n <= bomb.range; n++) {
+        const x = bx + dx * n, y = by + dy * n, tile = tileAt(x, y);
+        if (!inside(x, y) || r.cells[tile] === Cell.Wall) break;
+        burning.add(tile);
+        const hit = r.bombs.find((b) => b.tile === tile);
+        if (hit && !queue.includes(hit)) queue.push(hit); // for...of picks up what is pushed here
+        if (r.cells[tile] === Cell.Block) break;
+      }
+    }
+  }
+
+  r.bombs = r.bombs.filter((b) => !queue.includes(b));
+  for (const tile of burning) {
+    r.flames[tile] = FLAME_TICKS;
+    const wasBlock = r.cells[tile] === Cell.Block;
+    r.cells[tile] = Cell.Empty;
+    r.items[tile] = wasBlock && rng() < ITEM_CHANCE ? ITEMS[Math.floor(rng() * ITEMS.length)]! : null;
+  }
+}
+
+function squeeze(r: Round) {
+  const since = r.tick - SQUEEZE_START;
+  if (since < 0 || since % SQUEEZE_EVERY) return;
+  const tile = SQUEEZE_ORDER[since / SQUEEZE_EVERY];
+  if (tile === undefined) return;
+  r.cells[tile] = Cell.Wall;
+  r.items[tile] = null;
+  r.flames[tile] = 0;
+  r.bombs = r.bombs.filter((b) => b.tile !== tile);
+  for (const p of r.players) if (playerTile(p) === tile) p.alive = false;
+}

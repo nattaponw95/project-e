@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import {
+  Cell, FLAME_TICKS, FUSE_TICKS, H, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
+  createRound, kill, playerTile, scoreRound, step, tileAt,
+  type Dir, type Input, type Round,
+} from "./game";
+
+const NO_BLOCKS = () => 0.99; // also means: destroyed blocks drop nothing
+const ALL_BLOCKS = () => 0;
+
+const arena = (players = 2) => createRound([0, 1, 2, 3].slice(0, players), NO_BLOCKS);
+const run = (r: Round, ticks: number, inputs: Record<number, Input> = {}, rng = NO_BLOCKS) => {
+  for (let i = 0; i < ticks; i++) step(r, inputs, rng);
+};
+const go = (dir: Dir | null, bomb = false): Record<number, Input> => ({ 0: { dir, bomb } });
+const put = (r: Round, id: number, x: number, y: number) => Object.assign(r.players[id]!, { x: x * UNIT, y: y * UNIT });
+const addBomb = (r: Round, x: number, y: number, fuse = 1, range = 2, owner = 1) =>
+  r.bombs.push({ tile: tileAt(x, y), owner, range, fuse });
+const burning = (r: Round) => r.flames.flatMap((f, i) => (f ? [`${i % W},${Math.floor(i / W)}`] : [])).sort();
+
+/** Seeded generator, so a failing random game can be replayed. */
+const seeded = (s: number) => () => {
+  s = (s + 0x6d2b79f5) | 0;
+  let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+};
+
+describe("map", () => {
+  it("has pillars, blocks and clear corners", () => {
+    const r = createRound([0, 1, 2, 3], ALL_BLOCKS);
+    expect(r.cells).toHaveLength(W * H);
+    expect(r.cells[tileAt(1, 1)]).toBe(Cell.Wall);
+    expect(r.cells[tileAt(2, 0)]).toBe(Cell.Block);
+    for (const [x, y] of [[0, 0], [1, 0], [0, 1], [12, 10], [11, 10], [12, 9], [12, 0], [0, 10]] as const)
+      expect(r.cells[tileAt(x, y)]).toBe(Cell.Empty);
+  });
+
+  it("lets a player survive their first bomb even when fully boxed in", () => {
+    const r = createRound([0, 1], ALL_BLOCKS);
+    run(r, 6, go("right"));
+    run(r, 1, go(null, true));
+    run(r, 12, go("left"));
+    run(r, FUSE_TICKS + FLAME_TICKS, go("down"));
+    expect(r.cells[tileAt(2, 0)]).toBe(Cell.Empty);
+    expect(r.players[0]!.alive).toBe(true);
+  });
+});
+
+describe("movement", () => {
+  it("moves smoothly and stops exactly at the edge", () => {
+    const r = arena();
+    step(r, go("right"));
+    expect(r.players[0]).toMatchObject({ x: 18, y: 0 });
+    run(r, 200, go("right"));
+    expect(r.players[0]).toMatchObject({ x: 12 * UNIT, y: 0 });
+  });
+
+  it("stops at blocks and pillars", () => {
+    const r = arena();
+    r.cells[tileAt(2, 0)] = Cell.Block;
+    run(r, 50, go("right"));
+    expect(r.players[0]!.x).toBe(UNIT);
+    run(r, 50, go("down")); // (1,1) is a pillar and the player is dead centre above it
+    expect(r.players[0]).toMatchObject({ x: UNIT, y: 0 });
+  });
+
+  it.each([[140, 200], [60, 0]])("slides round the corner from x=%i into lane x=%i", (from, lane) => {
+    const r = arena();
+    r.players[0]!.x = from;
+    run(r, 30, go("down"));
+    expect(r.players[0]!.x).toBe(lane);
+    expect(r.players[0]!.y).toBeGreaterThan(UNIT);
+  });
+
+  it("does not slide into a lane that is blocked", () => {
+    const r = arena();
+    r.players[0]!.x = 140;
+    r.cells[tileAt(2, 1)] = Cell.Block;
+    step(r, go("down")); // one tick: jittering back and forth would hide over an even number
+    expect(r.players[0]).toMatchObject({ x: 140, y: 0 });
+  });
+
+  it("does not slide when barely off centre", () => {
+    const r = arena();
+    r.players[0]!.x = 110;
+    step(r, go("down"));
+    expect(r.players[0]).toMatchObject({ x: 110, y: 0 });
+  });
+
+  it("can leave its own bomb but not walk back onto it", () => {
+    const r = arena();
+    step(r, go("right", true));
+    run(r, 10, go("right"));
+    expect(playerTile(r.players[0]!)).toBe(tileAt(2, 0));
+    run(r, 20, go("left"));
+    expect(r.players[0]!.x).toBe(UNIT);
+  });
+});
+
+describe("bombs", () => {
+  it("explode after the fuse as a cross that pillars stop", () => {
+    const r = arena();
+    put(r, 0, 12, 0);
+    addBomb(r, 2, 1, FUSE_TICKS); // pillars on both sides
+    run(r, FUSE_TICKS - 1);
+    expect(burning(r)).toEqual([]);
+    step(r, {});
+    expect(burning(r)).toEqual(["2,0", "2,1", "2,2", "2,3"]);
+    run(r, FLAME_TICKS);
+    expect(burning(r)).toEqual([]);
+  });
+
+  it("limits how many a player has out, and one per tile", () => {
+    const r = arena();
+    r.players[0]!.bombs = 2;
+    run(r, 2, go(null, true));
+    expect(r.bombs).toHaveLength(1);
+    for (const x of [2, 4]) { put(r, 0, x, 0); step(r, go(null, true)); }
+    expect(r.bombs).toHaveLength(2);
+  });
+
+  it("set each other off in the same tick", () => {
+    const r = arena();
+    put(r, 0, 12, 0);
+    addBomb(r, 0, 4, 1);
+    addBomb(r, 2, 4, 50);
+    addBomb(r, 4, 4, 50);
+    step(r, {});
+    expect(r.bombs).toHaveLength(0);
+    expect(burning(r)).toContain("6,4");
+  });
+
+  it("break only the first block, even when two go off together", () => {
+    const r = arena();
+    put(r, 0, 12, 0);
+    r.cells[tileAt(4, 4)] = r.cells[tileAt(5, 4)] = Cell.Block;
+    addBomb(r, 2, 4, 1, 5);
+    addBomb(r, 3, 4, 1, 5);
+    step(r, {});
+    expect(r.cells[tileAt(4, 4)]).toBe(Cell.Empty);
+    expect(r.cells[tileAt(5, 4)]).toBe(Cell.Block);
+  });
+
+  it("explode when placed in lingering fire", () => {
+    const r = arena();
+    r.flames[tileAt(6, 4)] = 5;
+    addBomb(r, 6, 4, 50);
+    step(r, {});
+    expect(r.bombs).toHaveLength(0);
+  });
+});
+
+describe("items", () => {
+  it("raise stats up to a cap", () => {
+    const r = arena();
+    const p = r.players[0]!;
+    for (const item of ["bomb", "range", "speed"] as const)
+      for (let i = 0; i < 20; i++) { r.items[playerTile(p)] = item; step(r, {}); }
+    expect(p).toMatchObject({ bombs: 8, range: 8, speed: 33 });
+  });
+
+  it("drop from a block and survive that blast, but burn in the next", () => {
+    const r = arena();
+    put(r, 0, 12, 0);
+    r.cells[tileAt(4, 4)] = Cell.Block;
+    addBomb(r, 3, 4);
+    step(r, {}, () => 0);
+    run(r, FLAME_TICKS);
+    expect(r.items[tileAt(4, 4)]).toBe("bomb");
+    addBomb(r, 3, 4);
+    step(r, {});
+    expect(r.items[tileAt(4, 4)]).toBeNull();
+  });
+});
+
+describe("ending a round", () => {
+  it("last one standing wins", () => {
+    const r = arena(3);
+    addBomb(r, 0, 1);
+    step(r, {});
+    expect(r).toMatchObject({ over: false });
+    addBomb(r, 12, 1);
+    step(r, {});
+    expect(r).toMatchObject({ over: true, winner: 1 });
+  });
+
+  it("is a draw when the last players die together", () => {
+    const r = arena();
+    put(r, 1, 2, 0);
+    addBomb(r, 1, 0);
+    step(r, {});
+    expect(r).toMatchObject({ over: true, winner: null });
+  });
+
+  it("kills a player who walks into lingering fire", () => {
+    const r = arena();
+    r.flames[tileAt(1, 0)] = 10;
+    run(r, 5, go("right"));
+    expect(r).toMatchObject({ over: true, winner: 1 });
+  });
+
+  it("counts a disconnect as a death", () => {
+    const r = arena();
+    kill(r, 0);
+    expect(r).toMatchObject({ over: true, winner: 1 });
+  });
+
+  it("squeezes inwards after time runs out, crushing whoever is there", () => {
+    expect(new Set(SQUEEZE_ORDER).size).toBe(W * H - 30); // every tile but the 6x5 pillars
+    const r = arena();
+    put(r, 0, 6, 4);
+    put(r, 1, 12, 0);
+    run(r, SQUEEZE_START - 1);
+    expect(r.cells[0]).toBe(Cell.Empty);
+    step(r, {});
+    expect(r.cells[0]).toBe(Cell.Wall);
+    run(r, 12 * SQUEEZE_EVERY);
+    expect(r).toMatchObject({ over: true, winner: 0 });
+  });
+
+  it("first to three rounds wins the match, and draws do not count", () => {
+    const wins = {};
+    const won = (winner: number | null) => scoreRound(wins, { ...arena(), over: true, winner });
+    expect([0, 1, null, 0, 1].map(won)).toEqual([null, null, null, null, null]);
+    expect(won(0)).toBe(0);
+  });
+});
+
+it("random games always finish and never break the lane rule", () => {
+  const dirs = ["up", "down", "left", "right", null] as const;
+  for (let seed = 1; seed <= 200; seed++) {
+    const rng = seeded(seed);
+    const r = createRound([0, 1, 2, 3], rng);
+    const inputs: Record<number, Input> = {};
+    while (!r.over) {
+      for (let id = 0; id < 4; id++)
+        if (rng() < 0.2) inputs[id] = { dir: dirs[Math.floor(rng() * 5)]!, bomb: rng() < 0.1 };
+      step(r, inputs, rng);
+      for (const p of r.players.filter((p) => p.alive)) {
+        const ok = r.cells[playerTile(p)] === Cell.Empty && (p.x % UNIT === 0 || p.y % UNIT === 0)
+          && p.x >= 0 && p.x <= (W - 1) * UNIT && p.y >= 0 && p.y <= (H - 1) * UNIT;
+        if (!ok) throw new Error(`seed ${seed} tick ${r.tick}: ${JSON.stringify(p)}`);
+      }
+      if (r.tick > SQUEEZE_START + SQUEEZE_ORDER.length * SQUEEZE_EVERY) throw new Error(`seed ${seed} never ended`);
+    }
+  }
+});
