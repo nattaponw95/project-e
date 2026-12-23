@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project E</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/client/style.css" />
+  </head>
+  <body>
+    <header><a href="/">Project E</a></header>
+    <main>
+      <p id="notice" role="status"></p>
+
+      <section id="home" class="card" hidden>
+        <h1>วางระเบิด คนสุดท้ายที่รอดชนะ</h1>
+        <p>เล่นได้ 2–4 คน สร้างห้องแล้วส่งลิงก์ให้เพื่อน</p>
+        <button id="create" class="primary">สร้างห้อง</button>
+      </section>
+
+      <form id="join" class="card" hidden>
+        <h1>เข้าห้อง <span id="code"></span></h1>
+        <label for="name">ชื่อเล่น</label>
+        <input id="name" maxlength="16" required autocomplete="nickname" />
+        <button class="primary">เข้าห้อง</button>
+      </form>
+
+      <section id="room" hidden>
+        <div id="stage">
+          <canvas id="canvas" aria-label="สนามแข่ง"></canvas>
+          <p id="banner" role="status"></p>
+        </div>
+        <aside class="card">
+          <p id="timer"></p>
+          <p id="note"></p>
+          <ul id="members"></ul>
+          <button id="start" class="primary">เริ่มแมตช์</button>
+          <label for="link">ลิงก์เชิญเพื่อน</label>
+          <div class="row">
+            <input id="link" readonly />
+            <button id="copy" type="button">คัดลอก</button>
+          </div>
+          <p class="help">เดิน: ลูกศร หรือ WASD<br />วางระเบิด: Space<br />ชนะครบ 3 รอบก่อนชนะแมตช์</p>
+          <ul class="help" id="legend"></ul>
+        </aside>
+      </section>
+    </main>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

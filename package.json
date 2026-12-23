@@ -3,13 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev:server": "wrangler dev",
+    "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc && tsc -p src/server"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
   }
