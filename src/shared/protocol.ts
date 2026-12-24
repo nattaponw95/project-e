@@ -1,6 +1,7 @@
 import type { Dir, Round } from "./game";
+import type { Look } from "./looks";
 
-// Connect to /ws/<CODE>?name=<nickname>&token=<token>. The token is any random string the browser keeps:
+// Connect to /ws/<CODE>?name=<nickname>&token=<token>, plus &character= and &suit= to ask for a look. The token is any random string the browser keeps:
 // coming back with the same one during a match returns the player to their seat and score.
 
 export const MAX_PLAYERS = 4;
@@ -13,6 +14,8 @@ export const newRoomCode = () =>
 /** Send only when something changes: a held key is one message, not one per frame. */
 export type ClientMessage =
   | { t: "start" }
+  /** Between matches only. A suit somebody else wears is ignored. */
+  | ({ t: "look" } & Look)
   | { t: "input"; dir: Dir | null; bomb: boolean };
 
 export interface RoomInfo {
@@ -21,7 +24,7 @@ export interface RoomInfo {
   you: number;
   /** Seat of whoever may press start. */
   host: number;
-  members: { seat: number; name: string; connected: boolean; playing: boolean }[];
+  members: ({ seat: number; name: string; connected: boolean; playing: boolean } & Look)[];
   inMatch: boolean;
   /** Rounds won, by seat. */
   wins: Record<number, number>;

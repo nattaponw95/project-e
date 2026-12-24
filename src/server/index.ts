@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { botInput } from "../shared/bot";
 import { SQUEEZE_START, TICKS_PER_SECOND, createRound, kill, scoreRound, step, type Input, type Round } from "../shared/game";
+import { CHARACTERS, SUITS, firstFree, isIndexOf, type Look } from "../shared/looks";
 import { Close, MAX_PLAYERS, ROOM_CODE, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
 
 interface Env { ROOM: DurableObjectNamespace<Room> }
@@ -10,7 +11,7 @@ const ROUND_PAUSE_MS = 3000;
 const IDLE_MS = 10 * 60 * 1000;
 const DIRS: unknown[] = ["up", "down", "left", "right", null];
 
-interface Member {
+interface Member extends Look {
   seat: number;
   name: string;
   token: string;
@@ -45,12 +46,13 @@ export class Room extends DurableObject<Env> {
     const { 0: client, 1: server } = new WebSocketPair();
     // Not the hibernation API: it would drop the in-memory room. The idle timeout bounds the cost instead.
     server.accept();
-    this.join(server, query.get("name") ?? "", query.get("token") ?? "");
+    this.join(server, query);
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private join(ws: WebSocket, rawName: string, token: string) {
-    const name = [...rawName.trim()].slice(0, 16).join("");
+  private join(ws: WebSocket, query: URLSearchParams) {
+    const token = query.get("token") ?? "";
+    const name = [...(query.get("name") ?? "").trim()].slice(0, 16).join("");
     if (!name || !/^[\w-]{8,64}$/.test(token)) return ws.close(Close.BadRequest, "bad name or token");
 
     let member = this.members.find((m) => m.token === token);
@@ -61,7 +63,12 @@ export class Room extends DurableObject<Env> {
     } else {
       const seat = [...Array(MAX_PLAYERS).keys()].find((s) => !this.members.some((m) => m.seat === s)) ?? this.dropBot();
       if (seat === undefined) return ws.close(Close.Full, "room is full");
-      member = { seat, name, token, ws, bot: false, input: { dir: null, bomb: false } };
+      const wanted = { character: Number(query.get("character") ?? seat), suit: Number(query.get("suit") ?? seat) };
+      member = {
+        seat, name, token, ws, bot: false, input: { dir: null, bomb: false },
+        character: firstFree(CHARACTERS, wanted.character, []),
+        suit: firstFree(SUITS, wanted.suit, this.members.map((m) => m.suit)),
+      };
       this.members.push(member);
       if (this.members.length === 1) this.after(IDLE_MS, () => this.closeIdle());
     }
@@ -108,6 +115,12 @@ export class Room extends DurableObject<Env> {
     let msg: ClientMessage | null;
     try { msg = JSON.parse(data); } catch { return; }
     if (msg?.t === "start") this.start(member);
+    if (msg?.t === "look" && !this.match) {
+      const { character, suit } = msg;
+      if (isIndexOf(CHARACTERS, character)) member.character = character;
+      if (isIndexOf(SUITS, suit) && !this.members.some((m) => m !== member && m.suit === suit)) member.suit = suit;
+      this.sendRoom();
+    }
     if (msg?.t === "input" && DIRS.includes(msg.dir)) {
       // A press must survive until the next tick even if a later message arrives first.
       member.input = { dir: msg.dir, bomb: member.input.bomb || msg.bomb === true };
@@ -120,7 +133,11 @@ export class Room extends DurableObject<Env> {
     if (this.members.length === 1) {
       for (let seat = 0; seat < MAX_PLAYERS; seat++)
         if (seat !== by.seat)
-          this.members.push({ seat, name: `บอท ${seat + 1}`, token: "", ws: null, bot: true, input: { dir: null, bomb: false } });
+          this.members.push({
+            seat, name: `บอท ${seat + 1}`, token: "", ws: null, bot: true, input: { dir: null, bomb: false },
+            character: firstFree(CHARACTERS, seat, this.members.map((m) => m.character)),
+            suit: firstFree(SUITS, seat, this.members.map((m) => m.suit)),
+          });
     }
     const seats = this.members.map((m) => m.seat);
     this.champion = null;
@@ -196,7 +213,7 @@ export class Room extends DurableObject<Env> {
       t: "room",
       host: connected[0]!.seat,
       members: this.members.map((m) => ({
-        seat: m.seat, name: m.name, connected: m.ws !== null || m.bot, playing: this.match?.playing.has(m.seat) ?? false,
+        seat: m.seat, name: m.name, character: m.character, suit: m.suit, connected: m.ws !== null || m.bot, playing: this.match?.playing.has(m.seat) ?? false,
       })),
       inMatch: this.match !== null,
       wins: this.match?.wins ?? {},

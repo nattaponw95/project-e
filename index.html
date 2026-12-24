@@ -8,42 +8,71 @@
     <link rel="stylesheet" href="/src/client/style.css" />
   </head>
   <body>
-    <header><a href="/">Project E</a></header>
     <main>
       <p id="notice" role="status"></p>
 
-      <section id="home" class="card" hidden>
-        <h1>วางระเบิด คนสุดท้ายที่รอดชนะ</h1>
-        <p>เล่นได้ 2–4 คน สร้างห้องแล้วส่งลิงก์ให้เพื่อน</p>
-        <button id="create" class="primary">สร้างห้อง</button>
-      </section>
+      <div id="front" hidden>
+        <h1 class="logo">Project E</h1>
+        <img src="/src/client/sprites/hero.webp" width="1040" height="450" alt="" />
+        <section id="home" class="card" hidden>
+          <p class="lead">วางระเบิดใส่เพื่อนร่วมงาน คนสุดท้ายที่รอดชนะ</p>
+          <button id="create" class="primary big">สร้างห้อง</button>
+          <p class="hint">เล่นได้ 2–4 คน หรือเล่นกับบอทคนเดียว</p>
+        </section>
+        <form id="join" class="card" hidden>
+          <label for="name" class="lead">ชื่อเล่นของคุณ</label>
+          <input id="name" maxlength="16" required autocomplete="nickname" />
+          <button class="primary big">เข้าห้อง <span id="code"></span></button>
+        </form>
+      </div>
 
-      <form id="join" class="card" hidden>
-        <h1>เข้าห้อง <span id="code"></span></h1>
-        <label for="name">ชื่อเล่น</label>
-        <input id="name" maxlength="16" required autocomplete="nickname" />
-        <button class="primary">เข้าห้อง</button>
-      </form>
+      <div id="lobby" class="columns" hidden>
+        <div class="stack">
+          <section class="card" aria-labelledby="team-title">
+            <h1 id="team-title">ห้องรอ</h1>
+            <p id="champion" role="status"></p>
+            <ul id="seats"></ul>
+          </section>
+          <section class="card">
+            <fieldset><legend>ตัวละครของคุณ</legend><div id="characters"></div></fieldset>
+            <fieldset><legend>สีชุด</legend><div id="suits"></div></fieldset>
+          </section>
+        </div>
+        <aside class="stack">
+          <section class="card">
+            <button id="start" class="primary big">เริ่มแมตช์</button>
+            <p id="waiting" role="status"></p>
+          </section>
+          <section class="card">
+            <label for="link">ชวนเพื่อนด้วยลิงก์นี้</label>
+            <input id="link" readonly />
+            <button id="copy" type="button">คัดลอกลิงก์</button>
+          </section>
+          <section class="card" id="help">
+            <h2>วิธีเล่น</h2>
+            <dl>
+              <dt><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>เดิน (หรือ WASD)</dd>
+              <dt><kbd>Space</kbd></dt><dd>วางระเบิด</dd>
+            </dl>
+            <ul id="legend"></ul>
+            <p class="hint">ชนะครบ 3 รอบก่อน ชนะแมตช์</p>
+          </section>
+        </aside>
+      </div>
 
-      <section id="room" hidden>
+      <div id="game" class="columns" hidden>
         <div id="stage">
           <canvas id="canvas" aria-label="สนามแข่ง"></canvas>
           <p id="banner" role="status"></p>
         </div>
-        <aside class="card">
-          <p id="timer"></p>
-          <p id="note"></p>
-          <ul id="members"></ul>
-          <button id="start" class="primary">เริ่มแมตช์</button>
-          <label for="link">ลิงก์เชิญเพื่อน</label>
-          <div class="row">
-            <input id="link" readonly />
-            <button id="copy" type="button">คัดลอก</button>
-          </div>
-          <p class="help">เดิน: ลูกศร หรือ WASD<br />วางระเบิด: Space<br />ชนะครบ 3 รอบก่อนชนะแมตช์</p>
-          <ul class="help" id="legend"></ul>
+        <aside class="stack">
+          <section class="card">
+            <p id="timer"></p>
+            <p id="note"></p>
+            <ul id="scores"></ul>
+          </section>
         </aside>
-      </section>
+      </div>
     </main>
     <script type="module" src="/src/client/main.ts"></script>
   </body>

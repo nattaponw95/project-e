@@ -5,7 +5,9 @@
 All frames are 128x160 px, 96 px to a tile. render.ts depends on the order of the frames.
 Characters (feet 24 px above the bottom edge), 9 columns x 5 rows:
   rows 0-3 face down, up, left, right: stand, walk x6, place x2; row 4: die x4, win x4.
+  Suits are grey here; NAME-suit.webp marks where they are, and render.ts colours them in.
 field (tile centre 60 px above the bottom edge), one row: see FIELD.
+hero: the picture on the first page.
 --preview instead renders large front, side and back views of the characters.
 """
 import math, os, sys, tempfile
@@ -17,6 +19,9 @@ OUT, PREVIEW = os.path.abspath(argv[0]), "--preview" in argv
 FW, FH, TILE = 128, 160, 96
 ELEVATION = math.radians(40)
 FACING = {"down": 0, "up": 180, "left": -90, "right": 90}  # the models face -Y
+
+# Parts of the suit, which players choose the colour of.
+SUIT, SUIT_DARK = "#e6e6ea", "#a9a9b2"
 
 materials = {}
 
@@ -182,7 +187,7 @@ def hair_cap(head, color, size, point, normal, **kw):
 
 
 def it():
-    c = Character("#f2c29b", "#3f9df0", "#3f9df0", "#34405e", "#f4f6fa", "#3a2a22")
+    c = Character("#f2c29b", SUIT, SUIT, "#34405e", "#f4f6fa", "#3a2a22")
     hair_cap(c.head, "#3a2a22", (0.335, 0.31, 0.31), (0, -0.55, 0.42), (0, -0.75, -0.66))
     for x, y, z, tilt in ((-0.17, -0.165, 0.165, 38), (-0.06, -0.2, 0.185, 24), (0.06, -0.2, 0.18, 16), (0.17, -0.16, 0.17, -30)):
         ball(c.head, (x, y, z), (0.085, 0.06, 0.12), "#3a2a22", rot=(-32, tilt, 0))
@@ -193,14 +198,14 @@ def it():
         ball(c.head, (0.34 * s, 0.02, -0.02), (0.06, 0.1, 0.11), "#22252f")
         ball(c.head, (0.385 * s, 0.02, -0.02), (0.03, 0.065, 0.075), "#5cd0ff", rough=0.3)
         limb(pivot(c.torso, (0.05 * s, -0.145, 0.27)), 0.011, 0.011, 0.09, "#ffffff")
-    ring(c.torso, (0, 0.035, 0.3), 0.135, 0.06, "#2f83d0", rot=(-12, 0, 0), scale=(1.1, 1, 1))
-    ball(c.torso, (0, 0.14, 0.24), (0.14, 0.07, 0.12), "#2f83d0")
-    box(c.torso, (0, -0.145, 0.07), (0.2, 0.06, 0.1), "#2f83d0", 0.025)
+    ring(c.torso, (0, 0.035, 0.3), 0.135, 0.06, SUIT_DARK, rot=(-12, 0, 0), scale=(1.1, 1, 1))
+    ball(c.torso, (0, 0.14, 0.24), (0.14, 0.07, 0.12), SUIT_DARK)
+    box(c.torso, (0, -0.145, 0.07), (0.2, 0.06, 0.1), SUIT_DARK, 0.025)
     return c
 
 
 def accountant():
-    c = Character("#ffd9b8", "#f58a1f", "#fff8ec", "#5b4636", "#7a2f22", "#7a3b1d")
+    c = Character("#ffd9b8", SUIT, "#fff8ec", "#5b4636", "#7a2f22", "#7a3b1d")
     hair_cap(c.head, "#7a3b1d", (0.335, 0.315, 0.31), (0, -0.5, 0.42), (0, -0.78, -0.62))
     ball(c.head, (0, 0.06, 0.36), (0.135, 0.13, 0.12), "#7a3b1d")
     ring(c.head, (0, 0.05, 0.285), 0.085, 0.025, "#ffd23f")
@@ -211,18 +216,18 @@ def accountant():
         ball(c.torso, (0.045 * s, -0.115, 0.305), (0.055, 0.035, 0.028), "#fff8ec", rot=(20, 30 * s, 0))
     box(c.head, (0, -0.3, -0.01), (0.05, 0.02, 0.02), "#2a2230", 0.006)
     for z in (0.0, 0.055):
-        ring(c.torso, (0, 0, z), 0.192 + z * 0.1, 0.014, "#ffc46b", scale=(1, 0.82, 1))
+        ring(c.torso, (0, 0, z), 0.192 + z * 0.1, 0.014, "#fff8ec", scale=(1, 0.82, 1))
     for z in (0.12, 0.18):
         ball(c.torso, (0, -0.165 + (z - 0.12) * 0.12, z), (0.016, 0.012, 0.016), "#fff8ec")
     return c
 
 
 def warehouse():
-    c = Character("#c98a5e", "#35c96f", "#39424f", "#39424f", "#a8672f", "#241a16", smile=False)
+    c = Character("#c98a5e", SUIT, "#39424f", "#39424f", "#a8672f", "#241a16", smile=False)
     hair_cap(c.head, "#241a16", (0.325, 0.3, 0.29), (0, -0.2, 0.2), (0, -0.85, -0.5))
-    ball(c.head, (0, 0.0, 0.07), (0.345, 0.325, 0.29), "#23a457", cut=((0, 0, 0.12), (0, 0, -1)))
-    ball(c.head, (0, -0.27, 0.15), (0.215, 0.17, 0.03), "#178042", rot=(-14, 0, 0))
-    ball(c.head, (0, 0, 0.36), (0.035, 0.035, 0.02), "#178042")
+    ball(c.head, (0, 0.0, 0.07), (0.345, 0.325, 0.29), SUIT, cut=((0, 0, 0.12), (0, 0, -1)))
+    ball(c.head, (0, -0.27, 0.15), (0.215, 0.17, 0.03), SUIT_DARK, rot=(-14, 0, 0))
+    ball(c.head, (0, 0, 0.36), (0.035, 0.035, 0.02), SUIT_DARK)
     box(c.head, (0, -0.262, 0.245), (0.14, 0.04, 0.08), "#fff4c2", 0.02, rot=(-38, 0, 0))
     for s in (-1, 1):
         ball(c.head, (0.052 * s, -0.275, -0.12), (0.075, 0.035, 0.032), "#241a16", rot=(0, 16 * s, 0))
@@ -233,16 +238,16 @@ def warehouse():
 
 
 def boss():
-    c = Character("#f7cba6", "#f25fb0", "#f25fb0", "#c93f8b", "#2a2028", "#2b2a35", smile=False)
+    c = Character("#f7cba6", SUIT, SUIT, SUIT_DARK, "#2a2028", "#2b2a35", smile=False)
     hair_cap(c.head, "#2b2a35", (0.33, 0.315, 0.315), (0, -0.42, 0.4), (0, -0.8, -0.6), rough=0.25)
     ball(c.head, (0.03, -0.1, 0.225), (0.23, 0.2, 0.105), "#2b2a35", rot=(-14, 8, 0), rough=0.25)
     for s in (-1, 1):
         ball(c.head, (0.295 * s, 0.03, 0.045), (0.04, 0.12, 0.075), "#a9adba")
-        box(c.torso, (0.072 * s, -0.14, 0.235), (0.055, 0.035, 0.19), "#c93f8b", 0.012, rot=(-22, -24 * s, 0))
+        box(c.torso, (0.072 * s, -0.14, 0.235), (0.055, 0.035, 0.19), SUIT_DARK, 0.012, rot=(-22, -24 * s, 0))
         box(c.head, (0.11 * s, -0.272, 0.09), (0.125, 0.04, 0.036), "#2b2a35", 0.014, rot=(0, -14 * s, 0))
     ball(c.torso, (0, -0.095, 0.25), (0.085, 0.06, 0.1), "#ffffff")
-    ball(c.torso, (0, -0.158, 0.275), (0.036, 0.026, 0.03), "#6a2be0")
-    box(c.torso, (0, -0.168, 0.15), (0.078, 0.03, 0.2), "#6a2be0", 0.02, rot=(-8, 0, 0))
+    ball(c.torso, (0, -0.158, 0.275), (0.036, 0.026, 0.03), "#22252f")
+    box(c.torso, (0, -0.168, 0.15), (0.078, 0.03, 0.2), "#22252f", 0.02, rot=(-8, 0, 0))
     box(c.head, (0, -0.265, -0.135), (0.085, 0.03, 0.018), "#8a4a3a", 0.008)
     return c
 
@@ -269,14 +274,14 @@ ENDS = [
     dict(z=0.1, out=(120, 120), legs=(15, -5))]
 
 
-def set_up_scene(scale, foot):
+def set_up_scene(foot, width=FW, height=FH, tile=TILE):
     """foot: pixels between the bottom of a frame and the ground point the model stands on."""
     scene = bpy.context.scene
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.film_transparent = True
-    scene.render.resolution_x, scene.render.resolution_y = FW * scale, FH * scale
+    scene.render.resolution_x, scene.render.resolution_y = width, height
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
     scene.view_settings.view_transform = "Standard"
@@ -294,23 +299,30 @@ def set_up_scene(scale, foot):
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     scene.collection.objects.link(cam)
     scene.camera = cam
-    cam.data.type, cam.data.ortho_scale = "ORTHO", FH / TILE
+    cam.data.type, cam.data.sensor_fit, cam.data.ortho_scale = "ORTHO", "VERTICAL", height / tile
     cam.rotation_euler.x = math.pi / 2 - ELEVATION
-    mid = (FH / 2 - foot) / TILE
+    mid = (height / 2 - foot) / tile
     s, c = math.sin(ELEVATION), math.cos(ELEVATION)
     cam.location = (0, mid * s - 5 * c, mid * c + 5 * s)
 
 
-def shot(scale):
-    """Renders the scene to an array (bottom row first) with a dark outline around the figure."""
+def render():
+    """Renders the scene to an array, bottom row first."""
+    scene = bpy.context.scene
     path = os.path.join(tempfile.gettempdir(), f"sprite-{os.getpid()}.png")
-    bpy.context.scene.render.filepath = path
+    scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     img = bpy.data.images.load(path)
-    px = np.array(img.pixels[:], dtype=np.float32).reshape(FH * scale, FW * scale, 4)
+    px = np.array(img.pixels[:], dtype=np.float32).reshape(scene.render.resolution_y, scene.render.resolution_x, 4)
     bpy.data.images.remove(img)
     os.remove(path)
-    a, r = px[..., 3], 2 * scale
+    return px
+
+
+def shot(r=2):
+    """Renders with a dark outline of r pixels around the figure."""
+    px = render()
+    a = px[..., 3]
     edge = np.concatenate([a[:r].ravel(), a[-r:].ravel(), a[:, :r].ravel(), a[:, -r:].ravel()])
     assert edge.max() == 0, "the figure does not fit in its frame"
     grown = np.zeros_like(a)
@@ -326,8 +338,25 @@ def shot(scale):
     return out
 
 
-def save(cells, cols, rows, scale, path):
-    w, h = FW * scale, FH * scale
+def show_suit_only():
+    """Turns the suit plain white and all else black."""
+    for (color, *_), (m, _, _) in materials.items():
+        tree = m.node_tree
+        flat = tree.nodes.new("ShaderNodeEmission")
+        flat.inputs["Color"].default_value = (1, 1, 1, 1) if color in (SUIT, SUIT_DARK) else (0, 0, 0, 1)
+        out = next(n for n in tree.nodes if n.type == "OUTPUT_MATERIAL")
+        tree.links.new(flat.outputs[0], out.inputs[0])
+
+
+def suit_mask(ash):
+    px = render()
+    mask = np.ones_like(px)
+    mask[..., 3] = px[..., 0] ** 2.2 * px[..., 3] * (1 - ash)  # pixels are gamma encoded, coverage is not
+    return mask
+
+
+def save(cells, cols, rows, path):
+    h, w = next(iter(cells.values())).shape[:2]
     sheet = np.zeros((rows * h, cols * w, 4), dtype=np.float32)
     for (col, row), px in cells.items():
         sheet[(rows - 1 - row) * h:(rows - row) * h, col * w:(col + 1) * w] = px
@@ -450,41 +479,67 @@ def carpet(shade, seed):
     return px
 
 
+def hero():
+    """The four in their first colours, looking pleased, with a bomb at their feet."""
+    set_up_scene(100, 1040, 450, 260)
+    colors = ("#4aa8ff", "#ff9a2e", "#3fd07f", "#ff6fbe")
+    poses = (dict(out=(100, 12), lean=2), dict(arms=(40, 0), out=(20, 40)), dict(out=(14, 118)), dict(out=(42, 42), nod=4))
+    for build, color, pose, x, y, turn in zip(CAST.values(), colors, poses, (-1.4, -0.58, 0.58, 1.4), (0, 0.15, 0.15, 0), (14, 6, -6, -14)):
+        materials.clear()  # each gets its own, so they can be coloured apart
+        c = build()
+        c.pose(**pose)
+        c.root.location.x, c.root.location.y = x, y
+        c.root.rotation_euler.z = math.radians(turn)
+        for key, (_, bsdf, base) in materials.items():
+            if key[0] in (SUIT, SUIT_DARK):
+                k = 1 if key[0] == SUIT else 0.6
+                bsdf.inputs["Base Color"].default_value = (*[(int(color[i:i + 2], 16) / 255) ** 2.2 * k for i in (1, 3, 5)], 1)
+    bomb = pivot(None, (0, -0.45, 0))
+    bomb.scale = (1.1, 1.1, 1.1)
+    clock(bomb, 5, 1.35)
+    return shot(4)
+
+
 only = next((a[7:] for a in argv if a.startswith("--only=")), None)
 os.makedirs(OUT, exist_ok=True)
 for name, build in CAST.items():
     if only and name != only:
         continue
     print("rendering", name)
-    scale = 4 if PREVIEW else 1
     materials.clear()
-    set_up_scene(scale, 24)
-    c = build()
-    cells = {}
     if PREVIEW:
+        set_up_scene(24 * 4, FW * 4, FH * 4, TILE * 4)
+        c = build()
+        c.pose()
+        cells = {}
         for col, angle in enumerate((0, 35, 90, 180)):
-            c.pose()
             c.root.rotation_euler.z = math.radians(angle)
-            cells[col, 0] = shot(scale)
-        save(cells, 4, 1, scale, os.path.join(OUT, f"{name}-preview.png"))
+            cells[col, 0] = shot(8)
+        save(cells, 4, 1, os.path.join(OUT, f"{name}-preview.png"))
         continue
-    for row, angle in enumerate(FACING.values()):
-        c.root.rotation_euler.z = math.radians(angle)
-        for col, pose in enumerate(MOVES):
+    set_up_scene(24)
+    c = build()
+    frames = [(col, row, angle, pose) for row, angle in enumerate(FACING.values()) for col, pose in enumerate(MOVES)]
+    frames += [(col, 4, 0, pose) for col, pose in enumerate(ENDS)]
+    for suffix in ("", "-suit"):
+        if suffix:
+            show_suit_only()
+        cells = {}
+        for col, row, angle, pose in frames:
+            c.root.rotation_euler.z = math.radians(angle)
             c.pose(**pose)
-            cells[col, row] = shot(scale)
-    c.root.rotation_euler.z = 0
-    for col, pose in enumerate(ENDS):
-        c.pose(**pose)
-        cells[col, 4] = shot(scale)
-    save(cells, 9, 5, scale, os.path.join(OUT, f"{name}.webp"))
+            cells[col, row] = suit_mask(pose.get("ash", 0)) if suffix else shot()
+        save(cells, 9, 5, os.path.join(OUT, f"{name}{suffix}.webp"))
 
 if not PREVIEW and only in (None, "field"):
     cells = {(0, 0): carpet((98, 124, 140), 1), (1, 0): carpet((82, 105, 124), 2)}
     for col, build in enumerate(FIELD):
         if build:
             materials.clear()
-            set_up_scene(1, 60)
+            set_up_scene(60)
             build()
-            cells[col, 0] = shot(1)
-    save(cells, len(FIELD), 1, 1, os.path.join(OUT, "field.webp"))
+            cells[col, 0] = shot()
+    save(cells, len(FIELD), 1, os.path.join(OUT, "field.webp"))
+
+if not PREVIEW and only in (None, "hero"):
+    save({(0, 0): hero()}, 1, 1, os.path.join(OUT, "hero.webp"))

@@ -1,6 +1,7 @@
-import { SQUEEZE_START, TICKS_PER_SECOND, type Dir, type Item } from "../shared/game";
-import { Close, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
-import { ITEM_NAMES, SEAT_COLORS, draw, drawItem, setUpCanvas, spritesReady } from "./render";
+import { SQUEEZE_START, TICKS_PER_SECOND, WINS_NEEDED, type Dir, type Item } from "../shared/game";
+import { CHARACTERS, SUITS, type Look } from "../shared/looks";
+import { Close, MAX_PLAYERS, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
+import { ITEM_NAMES, draw, drawItem, drawPortrait, setUpCanvas, setUpPortrait, spritesReady } from "./render";
 import { Timeline } from "./timeline";
 
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -29,9 +30,21 @@ let retries = 0;
 /** Arrow keys being held, newest last. */
 let held: string[] = [];
 let sentDir: Dir | null = null;
+/** By seat; kept after someone leaves, because the round on screen may still show them. */
+const looks: Look[] = Array.from({ length: MAX_PLAYERS }, (_, seat) => ({ character: seat, suit: seat }));
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-function show(view: "home" | "join" | "room") {
-  for (const id of ["home", "join", "room"]) $(id).hidden = id !== view;
+function show(view: "home" | "join" | "lobby" | "game") {
+  for (const id of ["home", "join", "lobby", "game"]) $(id).hidden = id !== view;
+  $("front").hidden = view === "lobby" || view === "game";
+  $(view === "game" ? "game" : "lobby").querySelector("aside")!.append($("help"));
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
+  const e = document.createElement(tag);
+  e.className = className;
+  e.textContent = text; // names come from other people: never as HTML
+  return e;
 }
 
 function setText(id: string, text: string) {
@@ -52,7 +65,8 @@ function send(msg: ClientMessage) {
 function connect() {
   const url = new URL(`/ws/${code}`, location.href);
   url.protocol = url.protocol.replace("http", "ws");
-  url.search = String(new URLSearchParams({ name: nameInput.value, token: token() }));
+  const { character, suit } = localStorage; // the look picked last time, if any
+  url.search = String(new URLSearchParams({ name: nameInput.value, token: token(), ...(character && { character }), ...(suit && { suit }) }));
   const socket = ws = new WebSocket(url);
   timeline = new Timeline();
   sentDir = null;
@@ -61,10 +75,10 @@ function connect() {
     const msg: ServerMessage = JSON.parse(e.data);
     if (msg.t === "round") timeline.push(msg.round, performance.now());
     else {
-      if (!info) show("room");
       if (retries || !info) setText("notice", "");
       retries = 0;
       info = msg;
+      if (!msg.inMatch) timeline = new Timeline(); // or the next match would open on the end of this one
       showRoom(msg);
       sendDir(); // a key may have been held while we were away
     }
@@ -85,60 +99,116 @@ function connect() {
 
 const nameOf = (room: RoomInfo, seat: number) => room.members.find((m) => m.seat === seat)?.name ?? `ผู้เล่น ${seat + 1}`;
 
+const seats = Array.from({ length: MAX_PLAYERS }, () => {
+  const li = el("li"), badge = el("span", "seat"), canvas = el("canvas"), name = el("span", "name"), tags = el("span", "tags");
+  li.append(badge, canvas, name, tags);
+  $("seats").append(li);
+  return { li, badge, canvas, ctx: setUpPortrait(canvas), name, tags };
+});
+
+/** Radio buttons, so arrow keys and screen readers work. The server decides; its answer moves the mark. */
+function choice(group: "character" | "suit", index: number, picture: HTMLElement, name: string) {
+  const label = el("label"), input = el("input"), caption = el("span", "", name);
+  Object.assign(input, { type: "radio", name: group });
+  input.onchange = () => {
+    if (!info) return;
+    localStorage[group] = index;
+    looks[info.you] = { ...looks[info.you]!, [group]: index }; // now, or a second quick pick would undo this one
+    send({ t: "look", ...looks[info.you]! });
+  };
+  label.append(input, picture, caption);
+  $(`${group}s`).append(label);
+  return { input, label };
+}
+const characterChoices = CHARACTERS.map((name, i) => {
+  const canvas = el("canvas");
+  return { ...choice("character", i, canvas, name), ctx: setUpPortrait(canvas) };
+});
+const suitChoices = SUITS.map(({ name, color }, i) => {
+  const swatch = el("span", "swatch");
+  swatch.style.setProperty("--suit", color);
+  return { ...choice("suit", i, swatch, name), swatch };
+});
+
 function showRoom(room: RoomInfo) {
-  $("members").replaceChildren(...[...room.members].sort((a, b) => a.seat - b.seat).map((m) => {
-    const li = document.createElement("li");
-    li.classList.toggle("away", !m.connected);
-    const part = (className: string, text: string) => {
-      const span = document.createElement("span");
-      span.className = className;
-      span.textContent = text; // names come from other people: never as HTML
-      li.append(span);
-      return span;
-    };
-    part("seat", String(m.seat + 1)).style.background = SEAT_COLORS[m.seat]!;
-    const tags = [m.seat === room.you && "คุณ", m.seat === room.host && "หัวหน้าห้อง", !m.connected && "หลุด"].filter(Boolean);
-    part("name", m.name + (tags.length ? ` (${tags.join(", ")})` : ""));
-    if (m.playing) part("wins", `ชนะ ${room.wins[m.seat] ?? 0}`);
+  show(room.inMatch ? "game" : "lobby");
+  for (const { seat, character, suit } of room.members) looks[seat] = { character, suit };
+  const bySeat = [...room.members].sort((a, b) => a.seat - b.seat);
+  const suitOf = (seat: number) => SUITS[looks[seat]!.suit]!.color;
+
+  seats.forEach((s, seat) => {
+    const m = bySeat.find((m) => m.seat === seat);
+    s.li.classList.toggle("empty", !m);
+    s.badge.hidden = s.canvas.hidden = !m;
+    s.li.style.setProperty("--suit", m ? suitOf(seat) : "");
+    s.badge.textContent = String(seat + 1);
+    s.name.textContent = m?.name ?? "ที่ว่าง";
+    s.tags.textContent = !m ? (room.members.length < 2 ? "บอทจะเล่นแทน" : "รอเพื่อน")
+      : [seat === room.you && "คุณ", seat === room.host && "หัวหน้าห้อง"].filter(Boolean).join(" · ");
+  });
+
+  const mine = looks[room.you]!;
+  characterChoices.forEach((c, i) => { c.input.checked = i === mine.character; });
+  suitChoices.forEach((c, i) => {
+    const wearer = room.members.find((m) => m.suit === i && m.seat !== room.you);
+    c.input.checked = i === mine.suit;
+    c.input.disabled = wearer !== undefined;
+    c.swatch.textContent = wearer ? String(wearer.seat + 1) : "";
+    c.label.title = wearer ? `${wearer.name} ใช้อยู่` : "";
+  });
+
+  $("scores").replaceChildren(...bySeat.map((m) => {
+    const li = el("li", m.connected ? "" : "away"), badge = el("span", "seat", String(m.seat + 1));
+    badge.style.setProperty("--suit", suitOf(m.seat));
+    const tags = [m.seat === room.you && "คุณ", !m.connected && "หลุด", !m.playing && "ดูอยู่"].filter(Boolean);
+    li.append(badge, el("span", m.seat === room.you ? "name you" : "name", m.name + (tags.length ? ` (${tags.join(", ")})` : "")));
+    if (m.playing) {
+      const won = room.wins[m.seat] ?? 0, pips = el("span", "wins");
+      pips.role = "img";
+      pips.ariaLabel = `ชนะ ${won} รอบ`;
+      pips.append(...Array.from({ length: WINS_NEEDED }, (_, i) => el("i", i < won ? "won" : "")));
+      li.append(pips);
+    }
     return li;
   }));
 
-  const isHost = room.you === room.host;
-  startButton.hidden = room.inMatch || !isHost;
-  startButton.textContent = room.members.length < 2 ? "เล่นกับบอท" : "เริ่มแมตช์";
+  const isHost = room.you === room.host, alone = room.members.length < 2;
+  startButton.hidden = !isHost;
+  startButton.textContent = alone ? "เล่นกับบอท" : "เริ่มแมตช์";
+  setText("champion", room.champion === null ? "" : `🏆 ${room.champion} ชนะแมตช์!`);
+  setText("waiting", alone ? "ส่งลิงก์ให้เพื่อน หรือเล่นกับบอทไปก่อน"
+    : isHost ? `อยู่ในห้อง ${room.members.length} คน พร้อมแล้วกดเริ่มได้เลย` : `รอ ${nameOf(room, room.host)} กดเริ่มแมตช์`);
   if (room.inMatch && document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Space must not press buttons
 }
 
 function bannerText(room: RoomInfo) {
-  const champion = room.champion === null ? "" : `${room.champion} ชนะแมตช์!`;
-  if (room.inMatch) {
-    const round = timeline.latest();
-    if (!round?.over) return "";
-    return champion || (round.winner === null ? "รอบนี้เสมอ" : `${nameOf(room, round.winner)} ชนะรอบนี้`);
-  }
-  const waiting = room.members.length < 2 ? "ส่งลิงก์ให้เพื่อน หรือเล่นกับบอทไปก่อน"
-    : room.you === room.host ? "พร้อมแล้ว กดเริ่มแมตช์ได้เลย"
-    : `รอ ${nameOf(room, room.host)} กดเริ่มแมตช์`;
-  return champion ? `${champion}\n${waiting}` : waiting;
+  const round = timeline.latest();
+  if (!round?.over) return "";
+  if (room.champion !== null) return `${room.champion} ชนะแมตช์!`;
+  return round.winner === null ? "รอบนี้เสมอ" : `${nameOf(room, round.winner)} ชนะรอบนี้`;
 }
 
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (!info) return;
-  setText("banner", bannerText(info));
-  $("banner").classList.toggle("result", info.inMatch); // leaves the winner in view
-  const round = timeline.at(now);
-  if (round) draw(ctx, round, info.you, now);
-
-  let timer = "", note = "";
-  if (info.inMatch && round) {
-    const left = Math.ceil((SQUEEZE_START - round.tick) / TICKS_PER_SECOND);
-    timer = left > 0 ? `สนามบีบใน ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "สนามกำลังบีบ!";
-    const { you } = info;
-    if (!info.members.find((m) => m.seat === you)?.playing) note = "กำลังดูอยู่ คุณจะได้ลงเล่นแมตช์ถัดไป";
-    else if (!round.over && !round.players.find((p) => p.id === you)?.alive) note = "คุณตายแล้ว รอรอบถัดไป";
+  const { you } = info;
+  if (!info.inMatch) {
+    const mine = looks[you]!;
+    seats.forEach((s, seat) => { if (!s.canvas.hidden) drawPortrait(s.ctx, looks[seat]!, seat === you && !calm.matches, now); });
+    characterChoices.forEach((c, character) => drawPortrait(c.ctx, { character, suit: mine.suit }, false, now));
+    return;
   }
-  setText("timer", timer);
+
+  setText("banner", bannerText(info));
+  const round = timeline.at(now);
+  if (!round) return;
+  draw(ctx, round, looks, you, now);
+  const left = Math.ceil((SQUEEZE_START - round.tick) / TICKS_PER_SECOND);
+  setText("timer", left > 0 ? `สนามบีบใน ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "สนามกำลังบีบ!");
+  $("timer").classList.toggle("urgent", left <= 10);
+  let note = "";
+  if (!info.members.find((m) => m.seat === you)?.playing) note = "กำลังดูอยู่ คุณจะได้ลงเล่นแมตช์ถัดไป";
+  else if (!round.over && !round.players.find((p) => p.id === you)?.alive) note = "คุณตายแล้ว รอรอบถัดไป";
   setText("note", note);
 }
 
@@ -179,7 +249,7 @@ $("copy").onclick = async () => {
   linkInput.select();
   await navigator.clipboard.writeText(linkInput.value);
   setText("copy", "คัดลอกแล้ว");
-  setTimeout(() => setText("copy", "คัดลอก"), 1500);
+  setTimeout(() => setText("copy", "คัดลอกลิงก์"), 1500);
 };
 
 for (const [item, name] of Object.entries(ITEM_NAMES)) {
