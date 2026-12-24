@@ -105,18 +105,18 @@ function showRoom(room: RoomInfo) {
 
   const isHost = room.you === room.host;
   startButton.hidden = room.inMatch || !isHost;
-  startButton.disabled = room.members.length < 2;
+  startButton.textContent = room.members.length < 2 ? "เล่นกับบอท" : "เริ่มแมตช์";
   if (room.inMatch && document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Space must not press buttons
 }
 
 function bannerText(room: RoomInfo) {
-  const champion = room.champion === null ? "" : `${nameOf(room, room.champion)} ชนะแมตช์!`;
+  const champion = room.champion === null ? "" : `${room.champion} ชนะแมตช์!`;
   if (room.inMatch) {
     const round = timeline.latest();
     if (!round?.over) return "";
     return champion || (round.winner === null ? "รอบนี้เสมอ" : `${nameOf(room, round.winner)} ชนะรอบนี้`);
   }
-  const waiting = room.members.length < 2 ? "รอเพื่อนเข้าห้อง ส่งลิงก์ให้เพื่อนได้เลย"
+  const waiting = room.members.length < 2 ? "ส่งลิงก์ให้เพื่อน หรือเล่นกับบอทไปก่อน"
     : room.you === room.host ? "พร้อมแล้ว กดเริ่มแมตช์ได้เลย"
     : `รอ ${nameOf(room, room.host)} กดเริ่มแมตช์`;
   return champion ? `${champion}\n${waiting}` : waiting;

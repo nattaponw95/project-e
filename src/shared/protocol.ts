@@ -25,8 +25,8 @@ export interface RoomInfo {
   inMatch: boolean;
   /** Rounds won, by seat. */
   wins: Record<number, number>;
-  /** Winner of the match just decided; null if there is none. */
-  champion: number | null;
+  /** Name of whoever won the match just decided (they may have left since); null if nobody did. */
+  champion: string | null;
 }
 export type ServerMessage = RoomInfo | { t: "round"; round: Round };
 

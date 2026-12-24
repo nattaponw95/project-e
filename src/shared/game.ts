@@ -18,6 +18,8 @@ const BLOCK_CHANCE = 0.75;
 const ITEM_CHANCE = 0.35;
 /** How far off a lane a player may be (in units) and still be slid around the corner. */
 const CORNER_ASSIST = 25;
+/** Living players keep this far apart. Under one tile, so a near miss at a corner does not snag. */
+export const BODY = 80;
 
 export const Cell = { Empty: 0, Wall: 1, Block: 2 } as const;
 export type Item = "bomb" | "range" | "speed";
@@ -50,7 +52,7 @@ export interface Round {
   winner: number | null;
 }
 
-const DELTA: Record<Dir, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+export const DELTA: Record<Dir, readonly [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const ITEMS: readonly Item[] = ["bomb", "range", "speed"];
 // Opposite corners first, so two players start far apart.
 const SPAWNS = [[0, 0], [W - 1, H - 1], [W - 1, 0], [0, H - 1]] as const;
@@ -99,7 +101,8 @@ export function step(r: Round, inputs: Readonly<Record<number, Input | undefined
   r.tick++;
   r.flames = r.flames.map((f) => Math.max(0, f - 1));
 
-  for (const p of r.players) {
+  // Alternate who moves first, or the lowest seat would win every race for a gap.
+  for (const p of r.tick % 2 ? r.players : r.players.toReversed()) {
     const input = inputs[p.id];
     if (!p.alive) continue;
     if (input?.bomb) placeBomb(r, p);
@@ -155,8 +158,21 @@ function pickUp(r: Round, p: Player) {
 }
 
 /** Only entering a tile is checked, so a player can always walk off the bomb they are standing on. */
-const canEnter = (r: Round, x: number, y: number) =>
+export const canEnter = (r: Round, x: number, y: number) =>
   inside(x, y) && r.cells[tileAt(x, y)] === Cell.Empty && !r.bombs.some((b) => b.tile === tileAt(x, y));
+
+/** Moves up to `distance`, stopping at another player's body. Returns how far it got. */
+function advance(r: Round, p: Player, axis: "x" | "y", sign: number, distance: number) {
+  const other = axis === "x" ? "y" : "x";
+  for (const q of r.players) {
+    const gap = (q[axis] - p[axis]) * sign;
+    // Only someone ahead blocks, so two players can always move apart.
+    if (q !== p && q.alive && gap > 0 && Math.abs(q[other] - p[other]) < BODY)
+      distance = Math.min(distance, Math.max(0, gap - BODY));
+  }
+  p[axis] += sign * distance;
+  return distance;
+}
 
 /**
  * Pillars leave only straight lanes, so a player is always centred on at least one axis.
@@ -183,7 +199,7 @@ function move(r: Round, p: Player, dir: Dir) {
         target += side * UNIT;
       }
       const slide = Math.min(budget, Math.abs(target - p[across]));
-      p[across] += Math.sign(target - p[across]) * slide;
+      if (advance(r, p, across, Math.sign(target - p[across]), slide) < slide) return;
       budget -= slide;
       continue;
     }
@@ -192,9 +208,24 @@ function move(r: Round, p: Player, dir: Dir) {
     const room = open ? UNIT - past : -past;
     if (room <= 0) return;
     const go = Math.min(budget, room);
-    p[along] += sign * go;
+    if (advance(r, p, along, sign, go) < go) return;
     budget -= go;
   }
+}
+
+/** The tiles a bomb would set on fire: a cross that walls stop and that ends at the first block. */
+export function blastTiles(r: Round, from: number, range: number) {
+  const tiles = [from];
+  const bx = from % W, by = Math.floor(from / W);
+  for (const [dx, dy] of Object.values(DELTA)) {
+    for (let n = 1; n <= range; n++) {
+      const x = bx + dx * n, y = by + dy * n, tile = tileAt(x, y);
+      if (!inside(x, y) || r.cells[tile] === Cell.Wall) break;
+      tiles.push(tile);
+      if (r.cells[tile] === Cell.Block) break;
+    }
+  }
+  return tiles;
 }
 
 function explode(r: Round, rng: () => number) {
@@ -205,17 +236,10 @@ function explode(r: Round, rng: () => number) {
 
   // Blocks are removed only afterwards, so bombs going off together all stop at the same block.
   for (const bomb of queue) {
-    burning.add(bomb.tile);
-    const bx = bomb.tile % W, by = Math.floor(bomb.tile / W);
-    for (const [dx, dy] of Object.values(DELTA)) {
-      for (let n = 1; n <= bomb.range; n++) {
-        const x = bx + dx * n, y = by + dy * n, tile = tileAt(x, y);
-        if (!inside(x, y) || r.cells[tile] === Cell.Wall) break;
-        burning.add(tile);
-        const hit = r.bombs.find((b) => b.tile === tile);
-        if (hit && !queue.includes(hit)) queue.push(hit); // for...of picks up what is pushed here
-        if (r.cells[tile] === Cell.Block) break;
-      }
+    for (const tile of blastTiles(r, bomb.tile, bomb.range)) {
+      burning.add(tile);
+      const hit = r.bombs.find((b) => b.tile === tile);
+      if (hit && !queue.includes(hit)) queue.push(hit); // for...of picks up what is pushed here
     }
   }
 

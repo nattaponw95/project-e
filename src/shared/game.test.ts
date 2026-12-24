@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  Cell, FLAME_TICKS, FUSE_TICKS, H, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
+  BODY, Cell, FLAME_TICKS, FUSE_TICKS, H, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
   createRound, kill, playerTile, scoreRound, step, tileAt,
   type Dir, type Input, type Round,
 } from "./game";
+import { seeded } from "./seeded";
 
 const NO_BLOCKS = () => 0.99; // also means: destroyed blocks drop nothing
 const ALL_BLOCKS = () => 0;
@@ -17,14 +18,6 @@ const put = (r: Round, id: number, x: number, y: number) => Object.assign(r.play
 const addBomb = (r: Round, x: number, y: number, fuse = 1, range = 2, owner = 1) =>
   r.bombs.push({ tile: tileAt(x, y), owner, range, fuse });
 const burning = (r: Round) => r.flames.flatMap((f, i) => (f ? [`${i % W},${Math.floor(i / W)}`] : [])).sort();
-
-/** Seeded generator, so a failing random game can be replayed. */
-const seeded = (s: number) => () => {
-  s = (s + 0x6d2b79f5) | 0;
-  let t = Math.imul(s ^ (s >>> 15), 1 | s);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-};
 
 describe("map", () => {
   it("has pillars, blocks and clear corners", () => {
@@ -95,6 +88,56 @@ describe("movement", () => {
     expect(playerTile(r.players[0]!)).toBe(tileAt(2, 0));
     run(r, 20, go("left"));
     expect(r.players[0]!.x).toBe(UNIT);
+  });
+});
+
+describe("body blocking", () => {
+  it("stops a player at another one, who can still walk away", () => {
+    const r = arena();
+    put(r, 1, 4, 0);
+    run(r, 50, go("right"));
+    expect(r.players[0]).toMatchObject({ x: 4 * UNIT - BODY, y: 0 });
+    run(r, 5, { 1: { dir: "right", bomb: false } });
+    expect(r.players[1]!.x).toBe(4 * UNIT + 5 * 18);
+    expect(r.players[0]!.x).toBe(4 * UNIT - BODY); // blocked, not pushed or dragged
+  });
+
+  it("also blocks sliding round a corner", () => {
+    const r = arena();
+    r.players[0]!.x = 140;
+    Object.assign(r.players[1]!, { x: 230, y: 0 });
+    run(r, 10, go("down")); // wants lane x=200, which the other player is leaning into
+    expect(r.players[0]).toMatchObject({ x: 150, y: 0 });
+  });
+
+  it("can trap someone with their own bomb", () => {
+    const r = arena(3); // the third player only keeps the round going
+    put(r, 1, 1, 0);
+    r.cells[tileAt(0, 1)] = Cell.Block;
+    run(r, FUSE_TICKS + 1, go("right", true));
+    expect(r.players[0]!.alive).toBe(false);
+  });
+
+  it("ignores dead players", () => {
+    const r = arena(3);
+    put(r, 1, 4, 0);
+    r.players[1]!.alive = false;
+    put(r, 2, 0, 10);
+    run(r, 100, go("right"));
+    expect(r.players[0]!.x).toBe(12 * UNIT);
+  });
+
+  it("gives neither seat the edge in a race for the same gap", () => {
+    const winner = (firstTick: number) => {
+      const r = arena();
+      r.tick = firstTick;
+      put(r, 0, 2, 0);
+      put(r, 1, 4, 0);
+      run(r, 20, { 0: { dir: "right", bomb: false }, 1: { dir: "left", bomb: false } });
+      expect(r.players[1]!.x - r.players[0]!.x).toBe(BODY);
+      return r.players[0]!.x - 200 > 400 - r.players[1]!.x ? 0 : 1;
+    };
+    expect([winner(0), winner(1)].sort()).toEqual([0, 1]);
   });
 });
 
@@ -227,7 +270,7 @@ describe("ending a round", () => {
   });
 });
 
-it("random games always finish and never break the lane rule", () => {
+it("random games always finish and never break the lane or body rules", () => {
   const dirs = ["up", "down", "left", "right", null] as const;
   for (let seed = 1; seed <= 200; seed++) {
     const rng = seeded(seed);
@@ -242,6 +285,10 @@ it("random games always finish and never break the lane rule", () => {
           && p.x >= 0 && p.x <= (W - 1) * UNIT && p.y >= 0 && p.y <= (H - 1) * UNIT;
         if (!ok) throw new Error(`seed ${seed} tick ${r.tick}: ${JSON.stringify(p)}`);
       }
+      const alive = r.players.filter((p) => p.alive);
+      for (const p of alive) for (const q of alive)
+        if (p.id < q.id && Math.abs(p.x - q.x) < BODY && Math.abs(p.y - q.y) < BODY)
+          throw new Error(`seed ${seed} tick ${r.tick}: ${p.id} and ${q.id} overlap`);
       if (r.tick > SQUEEZE_START + SQUEEZE_ORDER.length * SQUEEZE_EVERY) throw new Error(`seed ${seed} never ended`);
     }
   }
