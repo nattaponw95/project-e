@@ -9,8 +9,12 @@ export const FUSE_TICKS = 3 * TICKS_PER_SECOND;
 /** Setting a bomb down takes this long, standing still, so that others can see it happen. */
 export const PLACE_TICKS = 2;
 export const FLAME_TICKS = TICKS_PER_SECOND / 2;
-export const SQUEEZE_START = 120 * TICKS_PER_SECOND;
-export const SQUEEZE_EVERY = 4;
+export const SUDDEN_DEATH_START = 120 * TICKS_PER_SECOND;
+export const DROP_WARNING_TICKS = 1.5 * TICKS_PER_SECOND;
+/** Reach the far edge from any tile. The usual walls and boxes still stop the blast. */
+export const DROP_RANGE = Math.max(W, H) - 1;
+const MAX_DROPS_PER_SECOND = 5;
+const MIN_DROP_INTERVAL = Math.ceil(TICKS_PER_SECOND / MAX_DROPS_PER_SECOND);
 export const WINS_NEEDED = 3;
 
 const START = { bombs: 1, range: 2, speed: 18 };
@@ -41,7 +45,8 @@ export interface Player {
   range: number;
   speed: number;
 }
-export interface Bomb { tile: number; owner: number; range: number; fuse: number }
+/** A bomb dropped by the arena has no owner and uses nobody's capacity. */
+export interface Bomb { tile: number; owner: number | null; range: number; fuse: number }
 
 /** Plain JSON, so the server can send it as is. Tiles are indexed y * W + x. */
 export interface Round {
@@ -52,6 +57,9 @@ export interface Round {
   flames: number[];
   players: Player[];
   bombs: Bomb[];
+  /** Marked tiles and the exact round tick when each bomb will land. */
+  drops: { tile: number; at: number }[];
+  nextWarning: number;
   over: boolean;
   /** Set once over; null means a draw. */
   winner: number | null;
@@ -66,19 +74,6 @@ export const tileAt = (x: number, y: number) => y * W + x;
 export const playerTile = (p: Player) => tileAt(Math.round(p.x / UNIT), Math.round(p.y / UNIT));
 const inside = (x: number, y: number) => x >= 0 && x < W && y >= 0 && y < H;
 const isPillar = (x: number, y: number) => x % 2 === 1 && y % 2 === 1;
-
-/** Tiles in the order walls fall: clockwise from the top left, spiralling inwards. */
-export const SQUEEZE_ORDER: readonly number[] = (() => {
-  const order: number[] = [];
-  const add = (x: number, y: number) => { if (!isPillar(x, y)) order.push(tileAt(x, y)); };
-  for (let l = 0, t = 0, r = W - 1, b = H - 1; l <= r && t <= b; l++, t++, r--, b--) {
-    for (let x = l; x <= r; x++) add(x, t);
-    for (let y = t + 1; y <= b; y++) add(r, y);
-    if (b > t) for (let x = r - 1; x >= l; x--) add(x, b);
-    if (r > l) for (let y = b - 1; y > t; y--) add(l, y);
-  }
-  return order;
-})();
 
 export function createRound(ids: readonly number[], rng: () => number = Math.random): Round {
   const cells = Array.from({ length: W * H }, (_, i) => {
@@ -95,6 +90,8 @@ export function createRound(ids: readonly number[], rng: () => number = Math.ran
     flames: cells.map(() => 0),
     players: ids.map((id, i) => ({ id, x: SPAWNS[i]![0] * UNIT, y: SPAWNS[i]![1] * UNIT, facing: "down", placing: 0, alive: true, ...START })),
     bombs: [],
+    drops: [],
+    nextWarning: SUDDEN_DEATH_START,
     over: false,
     winner: null,
   };
@@ -121,11 +118,16 @@ export function step(r: Round, inputs: Readonly<Record<number, Input | undefined
   }
 
   for (const b of r.bombs) b.fuse--;
+  // Land before resolving fire, so a new bomb can join a chain reaction immediately.
+  while (r.drops.length && r.drops[0]!.at <= r.tick) {
+    const { tile } = r.drops.shift()!;
+    r.bombs.push({ tile, owner: null, range: DROP_RANGE, fuse: FUSE_TICKS });
+  }
   explode(r, rng);
-  squeeze(r);
 
   for (const p of r.players) if (r.flames[playerTile(p)]) p.alive = false;
   finishIfDecided(r);
+  if (!r.over && r.tick >= r.nextWarning) warnDrop(r, rng);
 }
 
 /** For a player who disconnects mid-round. */
@@ -147,11 +149,16 @@ function finishIfDecided(r: Round) {
   const alive = r.players.filter((p) => p.alive);
   if (alive.length > 1) return;
   r.over = true;
+  r.drops = [];
   r.winner = alive[0]?.id ?? null;
 }
 
-const canPlace = (r: Round, p: Player) =>
-  !r.bombs.some((b) => b.tile === playerTile(p)) && r.bombs.filter((b) => b.owner === p.id).length < p.bombs;
+function canPlace(r: Round, p: Player) {
+  // The marker reserves the spot for placement only. Anyone can walk through until the bomb lands.
+  const tile = playerTile(p);
+  return !r.drops.some((d) => d.tile === tile) && !r.bombs.some((b) => b.tile === tile)
+    && r.bombs.filter((b) => b.owner === p.id).length < p.bombs;
+}
 
 function placeBomb(r: Round, p: Player) {
   // Checked again: two players can share a tile, and the other may have been quicker.
@@ -263,14 +270,18 @@ function explode(r: Round, rng: () => number) {
   }
 }
 
-function squeeze(r: Round) {
-  const since = r.tick - SQUEEZE_START;
-  if (since < 0 || since % SQUEEZE_EVERY) return;
-  const tile = SQUEEZE_ORDER[since / SQUEEZE_EVERY];
-  if (tile === undefined) return;
-  r.cells[tile] = Cell.Wall;
-  r.items[tile] = null;
-  r.flames[tile] = 0;
-  r.bombs = r.bombs.filter((b) => b.tile !== tile);
-  for (const p of r.players) if (playerTile(p) === tile) p.alive = false;
+function warnDrop(r: Round, rng: () => number) {
+  const reserved = new Set(r.bombs.map((b) => b.tile));
+  for (const d of r.drops) reserved.add(d.tile);
+  for (const p of r.players) if (p.alive && p.placing) reserved.add(playerTile(p));
+  const tiles: number[] = [];
+  r.cells.forEach((cell, tile) => {
+    if (cell === Cell.Empty && !r.flames[tile] && !r.items[tile] && !reserved.has(tile)) tiles.push(tile);
+  });
+  if (!tiles.length) return; // try again next tick
+  const tile = tiles[Math.floor(rng() * tiles.length)]!;
+  r.drops.push({ tile, at: r.tick + DROP_WARNING_TICKS });
+  // Start two seconds apart and shorten the gap by 0.1 s per second until the cap.
+  const elapsed = r.tick - SUDDEN_DEATH_START;
+  r.nextWarning = r.tick + Math.max(MIN_DROP_INTERVAL, 2 * TICKS_PER_SECOND - Math.floor(elapsed / 10));
 }

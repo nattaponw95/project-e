@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { botInput } from "../shared/bot";
-import { SQUEEZE_START, TICKS_PER_SECOND, createRound, kill, scoreRound, step, type Input, type Round } from "../shared/game";
+import { SUDDEN_DEATH_START, TICKS_PER_SECOND, createRound, kill, scoreRound, step, type Input, type Round } from "../shared/game";
 import { CHARACTERS, SUITS, firstFree, isIndexOf, type Look } from "../shared/looks";
-import { Close, MAX_PLAYERS, ROOM_CODE, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
+import { Close, MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
 
 interface Env { ROOM: DurableObjectNamespace<Room> }
 
@@ -15,9 +15,8 @@ interface Member extends Look {
   seat: number;
   name: string;
   token: string;
-  /** Null while disconnected mid-match; the seat and score are kept until the match ends. */
+  /** Null for bots and for players disconnected mid-match. */
   ws: WebSocket | null;
-  /** Bots exist only during a match that somebody started alone. */
   bot: boolean;
   input: Input;
 }
@@ -115,6 +114,7 @@ export class Room extends DurableObject<Env> {
     let msg: ClientMessage | null;
     try { msg = JSON.parse(data); } catch { return; }
     if (msg?.t === "start") this.start(member);
+    if (msg?.t === "bot") this.setBot(member, msg.seat, msg.enabled);
     if (msg?.t === "look" && !this.match) {
       const { character, suit } = msg;
       if (isIndexOf(CHARACTERS, character)) member.character = character;
@@ -128,17 +128,26 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  private start(by: Member) {
+  private setBot(by: Member, seat: number, enabled: boolean) {
     if (this.match || by !== this.connected()[0]) return;
-    if (this.members.length === 1) {
-      for (let seat = 0; seat < MAX_PLAYERS; seat++)
-        if (seat !== by.seat)
-          this.members.push({
-            seat, name: `บอท ${seat + 1}`, token: "", ws: null, bot: true, input: { dir: null, bomb: false },
-            character: firstFree(CHARACTERS, seat, this.members.map((m) => m.character)),
-            suit: firstFree(SUITS, seat, this.members.map((m) => m.suit)),
-          });
+    if (!Number.isInteger(seat) || seat < 0 || seat >= MAX_PLAYERS || typeof enabled !== "boolean") return;
+    const occupant = this.members.find((m) => m.seat === seat);
+    if (enabled) {
+      if (occupant) return;
+      this.members.push({
+        seat, name: `บอท ${seat + 1}`, token: "", ws: null, bot: true, input: { dir: null, bomb: false },
+        character: firstFree(CHARACTERS, seat, this.members.map((m) => m.character)),
+        suit: firstFree(SUITS, seat, this.members.map((m) => m.suit)),
+      });
+    } else {
+      if (!occupant?.bot) return;
+      this.members = this.members.filter((m) => m !== occupant);
     }
+    this.sendRoom();
+  }
+
+  private start(by: Member) {
+    if (this.match || by !== this.connected()[0] || this.members.length < MIN_PLAYERS) return;
     const seats = this.members.map((m) => m.seat);
     this.champion = null;
     this.match = { playing: new Set(seats), wins: {}, round: createRound(seats), champion: null, sawInput: true };
@@ -149,7 +158,7 @@ export class Room extends DurableObject<Env> {
     const present = this.members.filter((m) => (m.ws || m.bot) && match.playing.has(m.seat));
     const seats = present.map((m) => m.seat).sort();
     if (match.champion !== null) return this.endMatch(match.champion);
-    if (seats.length < 2) return this.endMatch(present[0]?.name ?? null);
+    if (seats.length < MIN_PLAYERS) return this.endMatch(present[0]?.name ?? null);
     // Nobody touched a key all round: without this, abandoned tabs would draw for ever and eat the daily quota.
     if (!match.sawInput) return this.endMatch(null);
 
@@ -164,9 +173,9 @@ export class Room extends DurableObject<Env> {
   private tick(match: Match) {
     const { round } = match;
     for (const m of this.members) if (m.bot) m.input = botInput(round, m.seat);
-    // Only bots left: start the squeeze now rather than make people watch for two minutes.
-    if (round.tick < SQUEEZE_START && !this.members.some((m) => !m.bot && round.players.some((p) => p.id === m.seat && p.alive)))
-      round.tick = SQUEEZE_START - 1;
+    // Skip the wait for sudden death when only bots are still alive.
+    if (round.tick < SUDDEN_DEATH_START && !this.members.some((m) => !m.bot && round.players.some((p) => p.id === m.seat && p.alive)))
+      round.tick = SUDDEN_DEATH_START - 1;
     step(round, Object.fromEntries(this.members.map((m) => [m.seat, m.input])));
     for (const m of this.members) m.input.bomb = false;
     for (const m of this.connected()) send(m.ws, { t: "round", round: match.round });
@@ -185,7 +194,7 @@ export class Room extends DurableObject<Env> {
   private endMatch(champion: string | null) {
     this.match = null;
     this.champion = champion;
-    this.members = this.connected();
+    this.members = this.members.filter((m) => m.bot || m.ws !== null);
     this.after(IDLE_MS, () => this.closeIdle());
     this.sendRoom();
   }
@@ -213,7 +222,8 @@ export class Room extends DurableObject<Env> {
       t: "room",
       host: connected[0]!.seat,
       members: this.members.map((m) => ({
-        seat: m.seat, name: m.name, character: m.character, suit: m.suit, connected: m.ws !== null || m.bot, playing: this.match?.playing.has(m.seat) ?? false,
+        seat: m.seat, name: m.name, character: m.character, suit: m.suit, bot: m.bot,
+        connected: m.ws !== null || m.bot, playing: this.match?.playing.has(m.seat) ?? false,
       })),
       inMatch: this.match !== null,
       wins: this.match?.wins ?? {},

@@ -1,13 +1,14 @@
-"""Builds every model in the game and renders it to sprite sheets. Run after changing anything here:
+"""Renders the original 3D assets. The game now uses the 2D illustrations
+in src/client/sprites/comic, outside this generator.
 
   blender -b --factory-startup -P art/sprites.py -- src/client/sprites [--only=NAME] [--preview]
 
-All frames are 128x160 px, 96 px to a tile. render.ts depends on the order of the frames.
+All frames are 128x160 px, 96 px to a tile.
 Characters (feet 24 px above the bottom edge), 9 columns x 5 rows:
   rows 0-3 face down, up, left, right: stand, walk x6, place x2; row 4: die x4, win x4.
-  Suits are grey here; NAME-suit.webp marks where they are, and render.ts colours them in.
+  Suits are grey here; NAME-suit.webp marks where they are.
 field (tile centre 60 px above the bottom edge), one row: see FIELD.
-hero: the picture on the first page.
+hero: the original 3D title picture.
 --preview instead renders large front, side and back views of the characters.
 """
 import math, os, sys, tempfile

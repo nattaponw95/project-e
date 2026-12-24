@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  BODY, Cell, FLAME_TICKS, FUSE_TICKS, H, PLACE_TICKS, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
-  createRound, kill, playerTile, scoreRound, step, tileAt,
+  BODY, Cell, DROP_RANGE, DROP_WARNING_TICKS, FLAME_TICKS, FUSE_TICKS, H, PLACE_TICKS, SUDDEN_DEATH_START, TICKS_PER_SECOND, UNIT, W,
+  canEnter, createRound, kill, playerTile, scoreRound, step, tileAt,
   type Dir, type Input, type Round,
 } from "./game";
 import { seeded } from "./seeded";
@@ -245,6 +245,123 @@ describe("items", () => {
   });
 });
 
+describe("sudden death", () => {
+  it("marks a walkable tile before landing a neutral bomb there, without adding walls", () => {
+    const r = arena();
+    const cells = [...r.cells];
+    run(r, SUDDEN_DEATH_START - 1);
+    expect(r.drops).toEqual([]);
+    step(r, {}, () => 0);
+    expect(r.drops).toEqual([{ tile: 0, at: SUDDEN_DEATH_START + DROP_WARNING_TICKS }]);
+    expect(canEnter(r, 0, 0)).toBe(true);
+    run(r, DROP_WARNING_TICKS - 1, go(null, true));
+    expect(r.players[0]!.placing).toBe(0);
+    expect(r.bombs).toEqual([]);
+    step(r, {});
+    expect(r.drops).toEqual([]);
+    expect(r.bombs).toEqual([{ tile: 0, owner: null, fuse: FUSE_TICKS, range: DROP_RANGE }]);
+    expect(canEnter(r, 0, 0)).toBe(false);
+    expect(r.cells).toEqual(cells);
+    run(r, FUSE_TICKS - 1);
+    expect(r.over).toBe(false);
+    step(r, {});
+    expect(r).toMatchObject({ over: true, winner: 1, drops: [] });
+  });
+
+  it("speeds up the drops while giving every target the full warning", () => {
+    const gaps = [0, 10, 15, 18, 60].map((seconds) => {
+      const r = arena();
+      r.tick = SUDDEN_DEATH_START + seconds * TICKS_PER_SECOND - 1;
+      step(r, {}, () => 0);
+      const first = r.tick;
+      expect(r.drops[0]!.at).toBe(first + DROP_WARNING_TICKS);
+      const gap = r.nextWarning - first;
+      run(r, gap, {}, () => 0);
+      expect(r.drops.at(-1)).toEqual({ tile: 1, at: r.tick + DROP_WARNING_TICKS });
+      return gap;
+    });
+    expect(gaps).toEqual([40, 20, 10, 4, 4]);
+  });
+
+  it("lands at most five bombs per second even late in sudden death", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START + 60 * TICKS_PER_SECOND - 1;
+    run(r, DROP_WARNING_TICKS, {}, () => 0);
+    expect(r.bombs).toHaveLength(0);
+    for (let seconds = 1; seconds <= 2; seconds++) {
+      run(r, TICKS_PER_SECOND, {}, () => 0);
+      expect(r.bombs).toHaveLength(5 * seconds);
+    }
+  });
+
+  it("reaches both far edges from a corner without increasing player range", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START - 1;
+    step(r, {}, () => 0);
+    run(r, DROP_WARNING_TICKS + FUSE_TICKS);
+    expect(r.flames[tileAt(W - 1, 0)]).toBe(FLAME_TICKS);
+    expect(r.flames[tileAt(0, H - 1)]).toBe(FLAME_TICKS);
+    expect(burning(r)).toHaveLength(W + H - 1);
+    expect(r.players[1]!.range).toBe(2);
+  });
+
+  it("stops arena fire at pillars and the first box in each direction", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START;
+    r.drops = [{ tile: tileAt(2, 1), at: r.tick + 1 }];
+    r.cells[tileAt(2, 6)] = Cell.Block;
+    run(r, FUSE_TICKS + 1);
+    expect(burning(r)).toEqual(["2,0", "2,1", "2,2", "2,3", "2,4", "2,5", "2,6"]);
+    expect(r.cells[tileAt(2, 6)]).toBe(Cell.Empty);
+  });
+
+  it("skips walls, boxes, flames, items, existing bombs and placements already in progress", () => {
+    const r = createRound([0, 1], ALL_BLOCKS);
+    r.tick = SUDDEN_DEATH_START - 1;
+    r.flames[1] = 4;
+    r.items[11] = "speed";
+    addBomb(r, 12, 0, 50);
+    step(r, go(null, true), () => 0);
+    expect(r.drops[0]!.tile).toBe(tileAt(0, 1));
+    run(r, PLACE_TICKS);
+    expect(r.bombs.some((b) => b.owner === 0)).toBe(true);
+  });
+
+  it("waits for an available tile and still warns for the full duration", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START - 1;
+    r.cells.fill(Cell.Block);
+    for (const p of r.players) r.cells[playerTile(p)] = Cell.Empty;
+    step(r, { 0: { dir: null, bomb: true }, 1: { dir: null, bomb: true } });
+    expect(r.drops).toEqual([]);
+    r.cells[1] = Cell.Empty;
+    step(r, {});
+    expect(r.drops).toEqual([{ tile: 1, at: r.tick + DROP_WARNING_TICKS }]);
+  });
+
+  it("samples across the board and can chain on the very tick a bomb lands", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START - 1;
+    step(r, {}, () => 0.999);
+    expect(r.drops[0]!.tile).toBe(tileAt(12, 10));
+    addBomb(r, 10, 10, DROP_WARNING_TICKS);
+    run(r, DROP_WARNING_TICKS);
+    expect(burning(r)).toContain("12,8");
+    expect(r.bombs).toEqual([]);
+    expect(r.winner).toBe(0);
+  });
+
+  it("does not charge arena bombs to the player or block walking off them", () => {
+    const r = arena();
+    r.tick = SUDDEN_DEATH_START - 1;
+    step(r, {}, () => 0);
+    run(r, DROP_WARNING_TICKS);
+    run(r, 6, go("right"));
+    run(r, PLACE_TICKS + 1, go(null, true));
+    expect(r.bombs.map((b) => b.owner)).toEqual([null, 0]);
+  });
+});
+
 describe("ending a round", () => {
   it("last one standing wins", () => {
     const r = arena(3);
@@ -277,19 +394,6 @@ describe("ending a round", () => {
     expect(r).toMatchObject({ over: true, winner: 1 });
   });
 
-  it("squeezes inwards after time runs out, crushing whoever is there", () => {
-    expect(new Set(SQUEEZE_ORDER).size).toBe(W * H - 30); // every tile but the 6x5 pillars
-    const r = arena();
-    put(r, 0, 6, 4);
-    put(r, 1, 12, 0);
-    run(r, SQUEEZE_START - 1);
-    expect(r.cells[0]).toBe(Cell.Empty);
-    step(r, {});
-    expect(r.cells[0]).toBe(Cell.Wall);
-    run(r, 12 * SQUEEZE_EVERY);
-    expect(r).toMatchObject({ over: true, winner: 0 });
-  });
-
   it("first to three rounds wins the match, and draws do not count", () => {
     const wins = {};
     const won = (winner: number | null) => scoreRound(wins, { ...arena(), over: true, winner });
@@ -317,7 +421,7 @@ it("random games always finish and never break the lane or body rules", () => {
       for (const p of alive) for (const q of alive)
         if (p.id < q.id && Math.abs(p.x - q.x) < BODY && Math.abs(p.y - q.y) < BODY)
           throw new Error(`seed ${seed} tick ${r.tick}: ${p.id} and ${q.id} overlap`);
-      if (r.tick > SQUEEZE_START + SQUEEZE_ORDER.length * SQUEEZE_EVERY) throw new Error(`seed ${seed} never ended`);
+      if (r.tick > SUDDEN_DEATH_START + 60 * TICKS_PER_SECOND) throw new Error(`seed ${seed} never ended`);
     }
   }
 });

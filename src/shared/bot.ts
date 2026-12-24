@@ -1,11 +1,9 @@
 import {
-  Cell, DELTA, FUSE_TICKS, H, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
+  Cell, DELTA, DROP_RANGE, FLAME_TICKS, FUSE_TICKS, H, UNIT, W,
   blastTiles, canEnter, playerTile, tileAt,
   type Dir, type Input, type Player, type Round,
 } from "./game";
 
-/** Bots see falling walls this many ticks ahead. */
-const SQUEEZE_WARNING = 60;
 /** Chance per tick of dropping a bomb once in position, so bots hesitate like people do. */
 const BOMB_CHANCE = 0.15;
 
@@ -59,17 +57,25 @@ const distance = (a: number, b: number) =>
 /** Ticks until each tile kills whoever stands there; Infinity where nothing is coming. */
 function deadlyIn(r: Round): number[] {
   const at = r.flames.map((f) => (f ? 0 : Infinity));
-  SQUEEZE_ORDER.forEach((tile, i) => {
-    const due = SQUEEZE_START + i * SQUEEZE_EVERY - r.tick;
-    if (due > 0 && due <= SQUEEZE_WARNING) at[tile] = Math.min(at[tile]!, due);
-  });
+  const left = new Map<number, { range: number; lands: number; explodes: number }>();
+  for (const b of r.bombs) left.set(b.tile, { range: b.range, lands: 0, explodes: Math.min(b.fuse, at[b.tile]!) });
+  for (const d of r.drops) {
+    const lands = d.at - r.tick;
+    left.set(d.tile, { range: DROP_RANGE, lands, explodes: lands + (r.flames[d.tile]! > lands ? 0 : FUSE_TICKS) });
+  }
   // Soonest first, because a bomb caught in an earlier blast goes off with it.
-  const left = [...r.bombs];
-  const when = (b: Round["bombs"][number]) => Math.min(b.fuse, at[b.tile]!);
-  while (left.length) {
-    left.sort((a, b) => when(a) - when(b));
-    const bomb = left.shift()!, time = when(bomb);
-    for (const tile of blastTiles(r, bomb.tile, bomb.range)) at[tile] = Math.min(at[tile]!, time);
+  while (left.size) {
+    let from = -1, time = Infinity;
+    for (const [tile, b] of left) if (b.explodes < time) { from = tile; time = b.explodes; }
+    const { range } = left.get(from)!;
+    left.delete(from);
+    for (const tile of blastTiles(r, from, range)) {
+      at[tile] = Math.min(at[tile]!, time);
+      const hit = left.get(tile);
+      // A blast that dies out before the drop arrives cannot set it off.
+      if (hit && time + FLAME_TICKS > hit.lands)
+        hit.explodes = Math.min(hit.explodes, Math.max(hit.lands, time));
+    }
   }
   return at;
 }
@@ -83,6 +89,7 @@ function explore(r: Round, me: Player, from: number, deadly: number[], slack = 2
     for (const [dir, [dx, dy]] of Object.entries(DELTA) as [Dir, readonly [number, number]][]) {
       const x = tile % W + dx, y = Math.floor(tile / W) + dy, next = tileAt(x, y);
       if (!canEnter(r, x, y) || routes.has(next) || occupied.includes(next)) continue;
+      if (r.drops.some((d) => d.tile === next && (steps + 1) * ticksPerTile >= d.at - r.tick)) continue;
       // Slack, in tiles: the bot may start off centre, and has to be able to leave again.
       if ((steps + slack) * ticksPerTile >= deadly[next]!) continue;
       routes.set(next, { steps: steps + 1, first: first ?? dir });

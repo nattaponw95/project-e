@@ -34,6 +34,11 @@ export class Timeline {
     const tick = (now - DELAY_MS - this.zero) / TICK_MS;
     const i = Math.max(0, this.snaps.findLastIndex((s) => s.tick <= tick));
     const a = this.snaps[i], b = this.snaps[i + 1];
+    // The server stops ticking during the result banner. Finish the last blast locally.
+    if (a?.over && tick > a.tick) {
+      const elapsed = Math.floor(tick - a.tick);
+      return { ...a, flames: a.flames.map((f) => Math.max(0, f - elapsed)) };
+    }
     if (!a || !b) return a;
     const f = Math.max(0, (tick - a.tick) / (b.tick - a.tick));
     return {

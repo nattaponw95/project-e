@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Project E</title>
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/png" href="/src/client/sprites/comic/clock.png" />
     <link rel="stylesheet" href="/src/client/style.css" />
   </head>
   <body>
@@ -12,12 +12,12 @@
       <p id="notice" role="status"></p>
 
       <div id="front" hidden>
-        <h1 class="logo">Project E</h1>
-        <img src="/src/client/sprites/hero.webp" width="1040" height="450" alt="" />
+        <h1 class="logo">Project <span>E</span></h1>
+        <img src="/src/client/sprites/comic/hero.webp" width="1440" height="655" alt="" />
         <section id="home" class="card" hidden>
-          <p class="lead">วางระเบิดใส่เพื่อนร่วมงาน คนสุดท้ายที่รอดชนะ</p>
+          <p class="lead"><span>วางระเบิดใส่เพื่อนร่วมงาน</span> <span>คนสุดท้ายที่รอดชนะ</span></p>
           <button id="create" class="primary big">สร้างห้อง</button>
-          <p class="hint">เล่นได้ 2–4 คน หรือเล่นกับบอทคนเดียว</p>
+          <p class="hint">ชวนเพื่อนหรือเพิ่มบอท เล่นได้รวม 2–4 คน</p>
         </section>
         <form id="join" class="card" hidden>
           <label for="name" class="lead">ชื่อเล่นของคุณ</label>
@@ -28,32 +28,37 @@
 
       <div id="lobby" class="columns" hidden>
         <div class="stack">
-          <section class="card" aria-labelledby="team-title">
-            <h1 id="team-title">ห้องรอ</h1>
-            <p id="champion" role="status"></p>
+          <section id="team" class="card" aria-labelledby="team-title">
+            <header>
+              <h1 id="team-title">ห้องรอ</h1>
+              <p id="champion" role="status"></p>
+              <button type="button" class="help-button" aria-haspopup="dialog">วิธีเล่น</button>
+            </header>
             <ul id="seats"></ul>
           </section>
-          <section class="card">
+          <section class="card" id="look">
             <fieldset><legend>ตัวละครของคุณ</legend><div id="characters"></div></fieldset>
             <fieldset><legend>สีชุด</legend><div id="suits"></div></fieldset>
           </section>
         </div>
         <aside class="stack">
-          <section class="card">
+          <section class="card" id="controls">
             <button id="start" class="primary big">เริ่มแมตช์</button>
             <p id="waiting" role="status"></p>
-          </section>
-          <section class="card">
             <label for="link">ชวนเพื่อนด้วยลิงก์นี้</label>
             <input id="link" readonly />
             <button id="copy" type="button">คัดลอกลิงก์</button>
           </section>
           <section class="card" id="help">
-            <h2>วิธีเล่น</h2>
+            <header>
+              <h2 id="help-title">วิธีเล่น</h2>
+              <button type="button" id="close-help">ปิด</button>
+            </header>
             <dl>
               <dt><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>เดิน (หรือ WASD)</dd>
               <dt><kbd>Space</kbd></dt><dd>วางระเบิด</dd>
             </dl>
+            <p id="touch-help">ลากจอยซ้ายเพื่อเดินและเลี้ยว ปล่อยนิ้วเพื่อหยุด ใช้อีกนิ้วแตะปุ่มวางระเบิดได้ระหว่างเดิน</p>
             <ul id="legend"></ul>
             <p class="hint">ชนะครบ 3 รอบก่อน ชนะแมตช์</p>
           </section>
@@ -61,19 +66,32 @@
       </div>
 
       <div id="game" class="columns" hidden>
-        <div id="stage">
-          <canvas id="canvas" aria-label="สนามแข่ง"></canvas>
-          <p id="banner" role="status"></p>
+        <div id="arena">
+          <div id="stage">
+            <canvas id="canvas" aria-label="สนามแข่ง"></canvas>
+            <p id="banner" role="status"></p>
+          </div>
         </div>
         <aside class="stack">
-          <section class="card">
-            <p id="timer"></p>
-            <p id="note"></p>
+          <section class="card" id="hud">
+            <div id="round-info">
+              <header>
+                <p id="timer"></p>
+                <button type="button" class="help-button" aria-haspopup="dialog">วิธีเล่น</button>
+              </header>
+              <p id="drop-rule" class="hint" role="status" hidden>ระเบิดสุ่มลงถี่ขึ้น ไฟพุ่งสุดแนวจนชนตู้หรือกล่อง</p>
+              <p id="note"></p>
+            </div>
             <ul id="scores"></ul>
           </section>
         </aside>
+        <div id="joystick" role="group" aria-label="จอยเดิน 4 ทิศ" aria-describedby="touch-help" inert>
+          <span class="grip" aria-hidden="true"></span>
+        </div>
+        <button type="button" id="bomb" disabled>วางระเบิด</button>
       </div>
     </main>
+    <dialog id="help-dialog" aria-labelledby="help-title"></dialog>
     <script type="module" src="/src/client/main.ts"></script>
   </body>
 </html>

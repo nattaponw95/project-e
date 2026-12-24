@@ -27,6 +27,22 @@ it("holds the last position when updates stop", () => {
   expect(xAt(t, 5000)).toBe(20);
 });
 
+it("finishes the last explosion under the result banner without changing the final snapshot", () => {
+  const t = new Timeline();
+  const final = { ...snap(20, 50, true), flames: [0, 2, 10] };
+  t.push(final, 1000);
+  expect(t.at(1000 + DELAY_MS)?.flames).toEqual([0, 2, 10]);
+  expect(t.at(1200 + DELAY_MS)?.flames).toEqual([0, 0, 6]);
+  expect(t.at(1500 + DELAY_MS)?.flames).toEqual([0, 0, 0]);
+  expect(t.latest()?.flames).toEqual([0, 2, 10]);
+});
+
+it("keeps live danger visible during a gap in server updates", () => {
+  const t = new Timeline();
+  t.push({ ...snap(20, 50), flames: [3] }, 1000);
+  expect(t.at(1500 + DELAY_MS)?.flames).toEqual([3]);
+});
+
 it("starts over on a new round and takes a same-tick correction", () => {
   const t = new Timeline();
   t.push(snap(900, 500), 1000);

@@ -1,13 +1,15 @@
-import { SQUEEZE_START, TICKS_PER_SECOND, WINS_NEEDED, type Dir, type Item } from "../shared/game";
+import { DROP_WARNING_TICKS, SUDDEN_DEATH_START, TICKS_PER_SECOND, WINS_NEEDED, type Item } from "../shared/game";
 import { CHARACTERS, SUITS, type Look } from "../shared/looks";
-import { Close, MAX_PLAYERS, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
-import { ITEM_NAMES, draw, drawItem, drawPortrait, setUpCanvas, setUpPortrait, spritesReady } from "./render";
+import { Close, MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
+import { bindControls } from "./controls";
+import { ITEM_NAMES, draw, drawDropIcon, drawFace, drawItem, drawPortrait, setUpCanvas, setUpPortrait, spritesReady } from "./render";
 import { Timeline } from "./timeline";
 
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
 const nameInput = $<HTMLInputElement>("name");
 const linkInput = $<HTMLInputElement>("link");
 const startButton = $<HTMLButtonElement>("start");
+const helpDialog = $<HTMLDialogElement>("help-dialog");
 const ctx = setUpCanvas($<HTMLCanvasElement>("canvas"));
 
 const MAX_RETRIES = 10;
@@ -17,27 +19,27 @@ const CLOSE_TEXT: Record<number, string> = {
   [Close.Idle]: "ห้องถูกปิดเพราะไม่มีการแข่งเกิน 10 นาที กดเข้าห้องเพื่อเล่นต่อ",
   [Close.Full]: "ห้องเต็มแล้ว (4 คน)",
 };
-const KEYS: Record<string, Dir> = {
-  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
-  KeyW: "up", KeyS: "down", KeyA: "left", KeyD: "right", // physical keys, so a Thai layout works too
-};
 
 const code = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1]?.toUpperCase() ?? "";
 let ws: WebSocket | null = null;
 let info: RoomInfo | null = null;
 let timeline = new Timeline();
 let retries = 0;
-/** Arrow keys being held, newest last. */
-let held: string[] = [];
-let sentDir: Dir | null = null;
+const enableControls = bindControls($("joystick"), $<HTMLButtonElement>("bomb"), (input) => send({ t: "input", ...input }));
 /** By seat; kept after someone leaves, because the round on screen may still show them. */
 const looks: Look[] = Array.from({ length: MAX_PLAYERS }, (_, seat) => ({ character: seat, suit: seat }));
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
+function dockHelp() {
+  const aside = $($("game").hidden ? "lobby" : "game").querySelector("aside")!;
+  if ($("help").parentElement !== aside) aside.append($("help"));
+}
+
 function show(view: "home" | "join" | "lobby" | "game") {
+  if ($(view).hidden && helpDialog.open) helpDialog.close();
   for (const id of ["home", "join", "lobby", "game"]) $(id).hidden = id !== view;
   $("front").hidden = view === "lobby" || view === "game";
-  $(view === "game" ? "game" : "lobby").querySelector("aside")!.append($("help"));
+  if (!helpDialog.open) dockHelp();
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -62,6 +64,14 @@ function send(msg: ClientMessage) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
+const playing = (room: RoomInfo) => room.inMatch && room.members.some((m) => m.seat === room.you && m.playing);
+
+function updateControls() {
+  const room = info, round = timeline.latest();
+  const alive = room && playing(room) && round && !round.over && round.players.some((p) => p.id === room.you && p.alive);
+  enableControls(!!alive && ws?.readyState === WebSocket.OPEN && !helpDialog.open);
+}
+
 function connect() {
   const url = new URL(`/ws/${code}`, location.href);
   url.protocol = url.protocol.replace("http", "ws");
@@ -69,7 +79,6 @@ function connect() {
   url.search = String(new URLSearchParams({ name: nameInput.value, token: token(), ...(character && { character }), ...(suit && { suit }) }));
   const socket = ws = new WebSocket(url);
   timeline = new Timeline();
-  sentDir = null;
 
   socket.onmessage = (e) => {
     const msg: ServerMessage = JSON.parse(e.data);
@@ -80,10 +89,11 @@ function connect() {
       info = msg;
       if (!msg.inMatch) timeline = new Timeline(); // or the next match would open on the end of this one
       showRoom(msg);
-      sendDir(); // a key may have been held while we were away
     }
+    updateControls();
   };
   socket.onclose = (e) => {
+    enableControls(false);
     const reason = CLOSE_TEXT[e.code];
     if (!reason && retries++ < MAX_RETRIES) {
       setText("notice", "การเชื่อมต่อหลุด กำลังต่อใหม่…");
@@ -101,9 +111,11 @@ const nameOf = (room: RoomInfo, seat: number) => room.members.find((m) => m.seat
 
 const seats = Array.from({ length: MAX_PLAYERS }, () => {
   const li = el("li"), badge = el("span", "seat"), canvas = el("canvas"), name = el("span", "name"), tags = el("span", "tags");
-  li.append(badge, canvas, name, tags);
+  const botAction = el("button", "bot-action");
+  botAction.type = "button";
+  li.append(badge, canvas, name, tags, botAction);
   $("seats").append(li);
-  return { li, badge, canvas, ctx: setUpPortrait(canvas), name, tags };
+  return { li, badge, canvas, ctx: setUpPortrait(canvas), name, tags, botAction };
 });
 
 /** Radio buttons, so arrow keys and screen readers work. The server decides; its answer moves the mark. */
@@ -132,9 +144,11 @@ const suitChoices = SUITS.map(({ name, color }, i) => {
 
 function showRoom(room: RoomInfo) {
   show(room.inMatch ? "game" : "lobby");
+  $("game").classList.toggle("playing", playing(room));
   for (const { seat, character, suit } of room.members) looks[seat] = { character, suit };
   const bySeat = [...room.members].sort((a, b) => a.seat - b.seat);
   const suitOf = (seat: number) => SUITS[looks[seat]!.suit]!.color;
+  const isHost = room.you === room.host;
 
   seats.forEach((s, seat) => {
     const m = bySeat.find((m) => m.seat === seat);
@@ -142,9 +156,17 @@ function showRoom(room: RoomInfo) {
     s.badge.hidden = s.canvas.hidden = !m;
     s.li.style.setProperty("--suit", m ? suitOf(seat) : "");
     s.badge.textContent = String(seat + 1);
-    s.name.textContent = m?.name ?? "ที่ว่าง";
-    s.tags.textContent = !m ? (room.members.length < 2 ? "บอทจะเล่นแทน" : "รอเพื่อน")
+    s.name.title = s.name.textContent = m?.name ?? "ที่ว่าง";
+    s.tags.textContent = !m ? "รอเพื่อน"
       : [seat === room.you && "คุณ", seat === room.host && "หัวหน้าห้อง"].filter(Boolean).join(" · ");
+    const canManageBot = isHost && !room.inMatch && (!m || m.bot);
+    s.tags.hidden = canManageBot;
+    s.botAction.hidden = !canManageBot;
+    if (canManageBot) {
+      s.botAction.textContent = m ? "เอาบอทออก" : "เพิ่มบอท";
+      s.botAction.ariaLabel = `${s.botAction.textContent} ที่นั่ง ${seat + 1}`;
+      s.botAction.onclick = () => send({ t: "bot", seat, enabled: !m });
+    }
   });
 
   const mine = looks[room.you]!;
@@ -157,11 +179,18 @@ function showRoom(room: RoomInfo) {
     c.label.title = wearer ? `${wearer.name} ใช้อยู่` : "";
   });
 
-  $("scores").replaceChildren(...bySeat.map((m) => {
+  if (room.inMatch) $("scores").replaceChildren(...bySeat.map((m) => {
     const li = el("li", m.connected ? "" : "away"), badge = el("span", "seat", String(m.seat + 1));
-    badge.style.setProperty("--suit", suitOf(m.seat));
+    const avatar = el("span", "avatar"), face = el("canvas");
+    avatar.style.setProperty("--suit", suitOf(m.seat));
+    avatar.append(face, badge);
+    void spritesReady.then(() => drawFace(face, m), () => {});
     const tags = [m.seat === room.you && "คุณ", !m.connected && "หลุด", !m.playing && "ดูอยู่"].filter(Boolean);
-    li.append(badge, el("span", m.seat === room.you ? "name you" : "name", m.name + (tags.length ? ` (${tags.join(", ")})` : "")));
+    const name = el("span", m.seat === room.you ? "name you" : "name");
+    name.append(el("span", "nickname", m.name));
+    if (tags.length) name.append(el("span", "status", ` (${tags.join(", ")})`));
+    name.title = m.name;
+    li.append(avatar, name);
     if (m.playing) {
       const won = room.wins[m.seat] ?? 0, pips = el("span", "wins");
       pips.role = "img";
@@ -172,13 +201,19 @@ function showRoom(room: RoomInfo) {
     return li;
   }));
 
-  const isHost = room.you === room.host, alone = room.members.length < 2;
+  const bots = room.members.filter((m) => m.bot).length;
   startButton.hidden = !isHost;
-  startButton.textContent = alone ? "เล่นกับบอท" : "เริ่มแมตช์";
-  setText("champion", room.champion === null ? "" : `🏆 ${room.champion} ชนะแมตช์!`);
-  setText("waiting", alone ? "ส่งลิงก์ให้เพื่อน หรือเล่นกับบอทไปก่อน"
-    : isHost ? `อยู่ในห้อง ${room.members.length} คน พร้อมแล้วกดเริ่มได้เลย` : `รอ ${nameOf(room, room.host)} กดเริ่มแมตช์`);
-  if (room.inMatch && document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Space must not press buttons
+  startButton.disabled = room.members.length < MIN_PLAYERS;
+  const champion = $("champion");
+  champion.replaceChildren();
+  if (room.champion !== null) {
+    champion.title = room.champion;
+    champion.append(el("span", "nickname", room.champion), " ชนะแมตช์!");
+  }
+  setText("waiting", !isHost ? `รอ ${nameOf(room, room.host)} กดเริ่มแมตช์`
+    : startButton.disabled ? "เพิ่มบอทในที่ว่าง หรือชวนเพื่อนเข้าห้องเพื่อเริ่มเล่น"
+    : `ผู้เล่น ${room.members.length - bots} คน` + (bots ? ` · บอท ${bots} ตัว` : ""));
+  if (room.inMatch && !helpDialog.open && document.activeElement instanceof HTMLElement) document.activeElement.blur(); // Space must not press buttons
 }
 
 function bannerText(room: RoomInfo) {
@@ -203,38 +238,15 @@ function frame(now: number) {
   const round = timeline.at(now);
   if (!round) return;
   draw(ctx, round, looks, you, now);
-  const left = Math.ceil((SQUEEZE_START - round.tick) / TICKS_PER_SECOND);
-  setText("timer", left > 0 ? `สนามบีบใน ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "สนามกำลังบีบ!");
+  const left = Math.ceil((SUDDEN_DEATH_START - round.tick) / TICKS_PER_SECOND);
+  setText("timer", left > 0 ? `สุ่มระเบิดใน ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Sudden Death!");
   $("timer").classList.toggle("urgent", left <= 10);
+  $("drop-rule").hidden = left > 0 || round.over;
   let note = "";
-  if (!info.members.find((m) => m.seat === you)?.playing) note = "กำลังดูอยู่ คุณจะได้ลงเล่นแมตช์ถัดไป";
+  if (!playing(info)) note = "กำลังดูอยู่ คุณจะได้ลงเล่นแมตช์ถัดไป";
   else if (!round.over && !round.players.find((p) => p.id === you)?.alive) note = "คุณตายแล้ว รอรอบถัดไป";
   setText("note", note);
 }
-
-function sendDir(bomb = false) {
-  const dir = KEYS[held.at(-1) ?? ""] ?? null;
-  if (dir === sentDir && !bomb) return;
-  sentDir = dir;
-  send({ t: "input", dir, bomb });
-}
-
-addEventListener("keydown", (e) => {
-  if (!info?.inMatch || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code !== "Space" && !KEYS[e.code]) return;
-  e.preventDefault(); // no scrolling
-  if (e.repeat) return;
-  if (e.code !== "Space") held = [...held.filter((k) => k !== e.code), e.code];
-  sendDir(e.code === "Space");
-});
-addEventListener("keyup", (e) => {
-  held = held.filter((k) => k !== e.code);
-  sendDir();
-});
-addEventListener("blur", () => { // no keyup arrives once the window loses focus
-  held = [];
-  sendDir();
-});
 
 $("create").onclick = () => location.assign(`/r/${newRoomCode()}`);
 $<HTMLFormElement>("join").onsubmit = (e) => {
@@ -245,21 +257,42 @@ $<HTMLFormElement>("join").onsubmit = (e) => {
   connect();
 };
 startButton.onclick = () => send({ t: "start" });
+for (const button of document.querySelectorAll<HTMLButtonElement>(".help-button")) {
+  button.onclick = () => {
+    enableControls(false);
+    helpDialog.append($("help"));
+    helpDialog.showModal();
+  };
+}
+$("close-help").onclick = () => helpDialog.close();
+helpDialog.onclose = () => {
+  dockHelp();
+  updateControls();
+};
 $("copy").onclick = async () => {
-  linkInput.select();
-  await navigator.clipboard.writeText(linkInput.value);
+  try {
+    await navigator.clipboard.writeText(linkInput.value);
+  } catch {
+    // The compact layout only shows the copy button. Offer the URL for manual copying too.
+    linkInput.classList.add("manual-copy");
+    linkInput.select();
+    return;
+  }
   setText("copy", "คัดลอกแล้ว");
   setTimeout(() => setText("copy", "คัดลอกลิงก์"), 1500);
 };
 
-for (const [item, name] of Object.entries(ITEM_NAMES)) {
-  const li = document.createElement("li"), icon = document.createElement("canvas");
-  const iconCtx = setUpCanvas(icon, 1, 1);
-  iconCtx.scale(0.8, 0.8); // items stand taller than their tile
-  void spritesReady.then(() => drawItem(iconCtx, item as Item, 0.125, 0.25), () => {});
+function legendIcon(name: string) {
+  const li = el("li"), icon = el("canvas");
   li.append(icon, name);
   $("legend").append(li);
+  return setUpCanvas(icon, 1, 1);
 }
+for (const [item, name] of Object.entries(ITEM_NAMES)) {
+  const iconCtx = legendIcon(name);
+  void spritesReady.then(() => drawItem(iconCtx, item as Item, 0, 0), () => {});
+}
+drawDropIcon(legendIcon(`ระเบิดจะลงใน ${DROP_WARNING_TICKS / TICKS_PER_SECOND} วิ`));
 
 spritesReady.catch(() => setText("notice", "โหลดภาพในเกมไม่สำเร็จ ลองรีเฟรชหน้านี้"));
 
