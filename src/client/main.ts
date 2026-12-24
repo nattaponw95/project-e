@@ -1,6 +1,6 @@
 import { SQUEEZE_START, TICKS_PER_SECOND, type Dir, type Item } from "../shared/game";
 import { Close, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
-import { ITEM_NAMES, SEAT_COLORS, draw, drawItem, setUpCanvas } from "./render";
+import { ITEM_NAMES, SEAT_COLORS, draw, drawItem, setUpCanvas, spritesReady } from "./render";
 import { Timeline } from "./timeline";
 
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -126,6 +126,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
   if (!info) return;
   setText("banner", bannerText(info));
+  $("banner").classList.toggle("result", info.inMatch); // leaves the winner in view
   const round = timeline.at(now);
   if (round) draw(ctx, round, info.you, now);
 
@@ -183,10 +184,14 @@ $("copy").onclick = async () => {
 
 for (const [item, name] of Object.entries(ITEM_NAMES)) {
   const li = document.createElement("li"), icon = document.createElement("canvas");
-  drawItem(setUpCanvas(icon, 1, 1), item as Item, 0, 0);
+  const iconCtx = setUpCanvas(icon, 1, 1);
+  iconCtx.scale(0.8, 0.8); // items stand taller than their tile
+  void spritesReady.then(() => drawItem(iconCtx, item as Item, 0.125, 0.25), () => {});
   li.append(icon, name);
   $("legend").append(li);
 }
+
+spritesReady.catch(() => setText("notice", "โหลดภาพในเกมไม่สำเร็จ ลองรีเฟรชหน้านี้"));
 
 if (ROOM_CODE.test(code)) {
   setText("code", code);

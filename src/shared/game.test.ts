@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BODY, Cell, FLAME_TICKS, FUSE_TICKS, H, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
+  BODY, Cell, FLAME_TICKS, FUSE_TICKS, H, PLACE_TICKS, SQUEEZE_EVERY, SQUEEZE_ORDER, SQUEEZE_START, UNIT, W,
   createRound, kill, playerTile, scoreRound, step, tileAt,
   type Dir, type Input, type Round,
 } from "./game";
@@ -114,7 +114,7 @@ describe("body blocking", () => {
     const r = arena(3); // the third player only keeps the round going
     put(r, 1, 1, 0);
     r.cells[tileAt(0, 1)] = Cell.Block;
-    run(r, FUSE_TICKS + 1, go("right", true));
+    run(r, PLACE_TICKS + FUSE_TICKS + 1, go("right", true));
     expect(r.players[0]!.alive).toBe(false);
   });
 
@@ -157,10 +157,38 @@ describe("bombs", () => {
   it("limits how many a player has out, and one per tile", () => {
     const r = arena();
     r.players[0]!.bombs = 2;
-    run(r, 2, go(null, true));
+    run(r, 10, go(null, true));
     expect(r.bombs).toHaveLength(1);
-    for (const x of [2, 4]) { put(r, 0, x, 0); step(r, go(null, true)); }
+    for (const x of [2, 4]) { put(r, 0, x, 0); run(r, 10, go(null, true)); }
     expect(r.bombs).toHaveLength(2);
+  });
+
+  it("take a moment to set down, standing still", () => {
+    const r = arena();
+    step(r, go("right", true));
+    run(r, PLACE_TICKS - 1, go("right"));
+    expect(r.players[0]).toMatchObject({ x: 0, facing: "down" });
+    expect(r.bombs).toHaveLength(0);
+    step(r, go("right"));
+    expect(r.bombs).toMatchObject([{ tile: 0, fuse: FUSE_TICKS - 1 }]);
+    expect(r.players[0]).toMatchObject({ x: 18, facing: "right", placing: 0 });
+  });
+
+  it("never appear if the player dies while setting one down", () => {
+    const r = arena(3);
+    step(r, go(null, true));
+    r.flames[0] = 5;
+    run(r, 5);
+    expect(r.players[0]!.alive).toBe(false);
+    expect(r.bombs).toHaveLength(0);
+  });
+
+  it("go to whoever is quicker when two players share a tile", () => {
+    const r = arena();
+    r.players[0]!.x = 160;
+    Object.assign(r.players[1]!, { x: 240, y: 0 });
+    run(r, 5, { 0: { dir: null, bomb: true }, 1: { dir: null, bomb: true } });
+    expect(r.bombs).toHaveLength(1);
   });
 
   it("set each other off in the same tick", () => {

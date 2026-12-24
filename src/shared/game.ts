@@ -6,6 +6,8 @@ export const TICKS_PER_SECOND = 20;
 /** Player positions are integers in units of 1/100 tile; a multiple of UNIT is a tile centre. */
 export const UNIT = 100;
 export const FUSE_TICKS = 3 * TICKS_PER_SECOND;
+/** Setting a bomb down takes this long, standing still, so that others can see it happen. */
+export const PLACE_TICKS = 2;
 export const FLAME_TICKS = TICKS_PER_SECOND / 2;
 export const SQUEEZE_START = 120 * TICKS_PER_SECOND;
 export const SQUEEZE_EVERY = 4;
@@ -31,6 +33,9 @@ export interface Player {
   id: number;
   x: number;
   y: number;
+  facing: Dir;
+  /** Ticks until the bomb being set down appears; 0 when not placing one. */
+  placing: number;
   alive: boolean;
   bombs: number;
   range: number;
@@ -88,7 +93,7 @@ export function createRound(ids: readonly number[], rng: () => number = Math.ran
     cells,
     items: cells.map(() => null),
     flames: cells.map(() => 0),
-    players: ids.map((id, i) => ({ id, x: SPAWNS[i]![0] * UNIT, y: SPAWNS[i]![1] * UNIT, alive: true, ...START })),
+    players: ids.map((id, i) => ({ id, x: SPAWNS[i]![0] * UNIT, y: SPAWNS[i]![1] * UNIT, facing: "down", placing: 0, alive: true, ...START })),
     bombs: [],
     over: false,
     winner: null,
@@ -105,8 +110,13 @@ export function step(r: Round, inputs: Readonly<Record<number, Input | undefined
   for (const p of r.tick % 2 ? r.players : r.players.toReversed()) {
     const input = inputs[p.id];
     if (!p.alive) continue;
-    if (input?.bomb) placeBomb(r, p);
-    if (input?.dir) move(r, p, input.dir);
+    if (p.placing) {
+      if (--p.placing === 0) placeBomb(r, p);
+    } else if (input?.bomb && canPlace(r, p)) p.placing = PLACE_TICKS;
+    if (input?.dir && !p.placing) {
+      p.facing = input.dir;
+      move(r, p, input.dir);
+    }
     pickUp(r, p);
   }
 
@@ -140,11 +150,12 @@ function finishIfDecided(r: Round) {
   r.winner = alive[0]?.id ?? null;
 }
 
+const canPlace = (r: Round, p: Player) =>
+  !r.bombs.some((b) => b.tile === playerTile(p)) && r.bombs.filter((b) => b.owner === p.id).length < p.bombs;
+
 function placeBomb(r: Round, p: Player) {
-  const tile = playerTile(p);
-  if (r.bombs.some((b) => b.tile === tile)) return;
-  if (r.bombs.filter((b) => b.owner === p.id).length >= p.bombs) return;
-  r.bombs.push({ tile, owner: p.id, range: p.range, fuse: FUSE_TICKS });
+  // Checked again: two players can share a tile, and the other may have been quicker.
+  if (canPlace(r, p)) r.bombs.push({ tile: playerTile(p), owner: p.id, range: p.range, fuse: FUSE_TICKS });
 }
 
 function pickUp(r: Round, p: Player) {

@@ -14,6 +14,8 @@ export function botInput(r: Round, id: number, rng: () => number = Math.random):
   const me = r.players.find((p) => p.id === id);
   if (!me?.alive) return { dir: null, bomb: false };
   const here = playerTile(me);
+  // Already run from the bomb being set down.
+  if (me.placing) r = { ...r, bombs: [...r.bombs, { tile: here, owner: id, range: me.range, fuse: FUSE_TICKS }] };
   const deadly = deadlyIn(r);
 
   if (deadly[here]! < Infinity) {
