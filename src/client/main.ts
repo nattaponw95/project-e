@@ -3,6 +3,7 @@ import { CHARACTERS, SUITS, type Look } from "../shared/looks";
 import { Close, MAX_PLAYERS, MIN_PLAYERS, ROOM_CODE, newRoomCode, type ClientMessage, type RoomInfo, type ServerMessage } from "../shared/protocol";
 import { bindControls } from "./controls";
 import { ITEM_NAMES, draw, drawDropIcon, drawFace, drawItem, drawPortrait, setUpCanvas, setUpPortrait, spritesReady } from "./render";
+import { playRound, setUpSound } from "./sound";
 import { Timeline } from "./timeline";
 
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -21,6 +22,8 @@ const CLOSE_TEXT: Record<number, string> = {
 };
 
 const code = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1]?.toUpperCase() ?? "";
+const sound = ROOM_CODE.test(code) ? setUpSound($<HTMLButtonElement>("sound"), $<HTMLButtonElement>("music")) : null;
+const play = sound?.play ?? (() => {});
 let ws: WebSocket | null = null;
 let info: RoomInfo | null = null;
 let timeline = new Timeline();
@@ -30,7 +33,9 @@ const enableControls = bindControls($("joystick"), $<HTMLButtonElement>("bomb"),
 const looks: Look[] = Array.from({ length: MAX_PLAYERS }, (_, seat) => ({ character: seat, suit: seat }));
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-function dockHelp() {
+function dockTools() {
+  const header = $($("game").hidden ? "team" : "round-info").querySelector("header")!;
+  if ($("tools").parentElement !== header) header.append($("tools"));
   const aside = $($("game").hidden ? "lobby" : "game").querySelector("aside")!;
   if ($("help").parentElement !== aside) aside.append($("help"));
 }
@@ -39,7 +44,8 @@ function show(view: "home" | "join" | "lobby" | "game") {
   if ($(view).hidden && helpDialog.open) helpDialog.close();
   for (const id of ["home", "join", "lobby", "game"]) $(id).hidden = id !== view;
   $("front").hidden = view === "lobby" || view === "game";
-  if (!helpDialog.open) dockHelp();
+  sound?.setScene(view === "lobby" || view === "game" ? view : null);
+  if (!helpDialog.open) dockTools();
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
@@ -124,6 +130,7 @@ function choice(group: "character" | "suit", index: number, picture: HTMLElement
   Object.assign(input, { type: "radio", name: group });
   input.onchange = () => {
     if (!info) return;
+    play("click");
     localStorage[group] = index;
     looks[info.you] = { ...looks[info.you]!, [group]: index }; // now, or a second quick pick would undo this one
     send({ t: "look", ...looks[info.you]! });
@@ -165,7 +172,10 @@ function showRoom(room: RoomInfo) {
     if (canManageBot) {
       s.botAction.textContent = m ? "เอาบอทออก" : "เพิ่มบอท";
       s.botAction.ariaLabel = `${s.botAction.textContent} ที่นั่ง ${seat + 1}`;
-      s.botAction.onclick = () => send({ t: "bot", seat, enabled: !m });
+      s.botAction.onclick = () => {
+        play("click");
+        send({ t: "bot", seat, enabled: !m });
+      };
     }
   });
 
@@ -235,7 +245,7 @@ function frame(now: number) {
   }
 
   setText("banner", bannerText(info));
-  const round = timeline.at(now);
+  const round = timeline.at(now, (r, prev) => playRound(r, prev, you, play));
   if (!round) return;
   draw(ctx, round, looks, you, now);
   const left = Math.ceil((SUDDEN_DEATH_START - round.tick) / TICKS_PER_SECOND);
@@ -257,19 +267,20 @@ $<HTMLFormElement>("join").onsubmit = (e) => {
   connect();
 };
 startButton.onclick = () => send({ t: "start" });
-for (const button of document.querySelectorAll<HTMLButtonElement>(".help-button")) {
-  button.onclick = () => {
-    enableControls(false);
-    helpDialog.append($("help"));
-    helpDialog.showModal();
-  };
-}
+document.querySelector<HTMLButtonElement>(".help-button")!.onclick = () => {
+  play("click");
+  enableControls(false);
+  helpDialog.append($("help"));
+  helpDialog.showModal();
+};
 $("close-help").onclick = () => helpDialog.close();
 helpDialog.onclose = () => {
-  dockHelp();
+  play("click");
+  dockTools();
   updateControls();
 };
 $("copy").onclick = async () => {
+  play("click");
   try {
     await navigator.clipboard.writeText(linkInput.value);
   } catch {

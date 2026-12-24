@@ -27,7 +27,7 @@ p:empty { display: none; }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
 .columns { display: grid; grid-template-columns: minmax(0, 820px) 280px; gap: var(--gap); justify-content: center; align-items: start; }
 .columns > *, .card, .card > *, .name { min-width: 0; }
-.card header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.card header { display: flex; align-items: center; justify-content: space-between; gap: 6px; container-type: inline-size; }
 #seats .name, .nickname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 button, input { font: inherit; color: inherit; min-width: 0; padding: 10px 14px; border: 3px solid var(--ink); border-radius: 12px; background: #fff; }
@@ -119,6 +119,18 @@ kbd { font: inherit; font-weight: 600; font-size: .8rem; display: inline-block; 
 #legend li { display: flex; gap: 10px; align-items: center; }
 #legend canvas { width: 40px; height: 40px; }
 .help-button, #close-help { display: none; flex: none; padding: 4px 12px; font-size: .85rem; border-width: 2px; border-radius: 9px; }
+#tools { display: flex; align-items: center; gap: 6px; flex: none; }
+#tools [aria-pressed] { display: grid; place-items: center; width: 36px; height: 34px; padding: 0; border-width: 2px; border-radius: 9px; }
+#tools [aria-pressed="false"]:enabled { background: white; }
+#tools .cross { color: var(--red); }
+#tools [aria-pressed="true"] .cross, #tools [aria-pressed="false"] .waves { display: none; }
+#tools button:disabled .cross { color: var(--quiet); }
+@container (max-width: 288px) {
+  #tools { gap: 4px; }
+  #tools .help-button span { display: none; }
+  #tools .help-button::before { content: "?"; }
+  #tools .help-button, #tools [aria-pressed] { width: 33px; height: 33px; padding: 0; font-size: 1.1rem; }
+}
 #help-dialog { width: min(360px, calc(100% - 20px)); max-width: none; max-height: calc(100dvh - 20px); border: 0; border-radius: 16px; padding: 0; background: var(--paper); color: var(--ink); }
 #help-dialog::backdrop { background: #101531a6; }
 #help-dialog #close-help { display: block; }
@@ -136,6 +148,10 @@ kbd { font: inherit; font-weight: 600; font-size: .8rem; display: inline-block; 
 #banner { position: absolute; inset: auto 0 0; padding: 8px 16px; text-align: center; font-size: clamp(1.1rem, 3.3vh, 1.8rem); font-weight: 600; color: var(--ink); background: repeating-conic-gradient(from 3deg at 50% 160%, #fff2 0 8deg, transparent 8deg 16deg), var(--yellow); border-top: 3px solid var(--ink); overflow-wrap: anywhere; }
 #hud header { border-bottom: 2px dashed #d3c5a7; padding-bottom: 10px; }
 #timer { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+@container (max-width: 260px) {
+  #timer { font-size: 1rem; }
+  #timer::before { width: 22px; height: 22px; margin-right: 4px; }
+}
 #timer.urgent { color: var(--red); }
 #timer.urgent::before { background-position: 100% 0; }
 #drop-rule { text-wrap: balance; }
@@ -187,6 +203,10 @@ kbd { font: inherit; font-weight: 600; font-size: .8rem; display: inline-block; 
   #characters label { padding: 3px 0; }
   #seats canvas { width: min(100%, 84px); }
   #characters canvas { width: min(100%, 60px); }
+}
+@media (max-height: 550px), (orientation: landscape) and ((max-height: 749px) or (max-width: 999px)) {
+  #timer { font-size: .85rem; }
+  #timer::before { display: none; }
 }
 
 /* Stack the score under a square or portrait play area. */
@@ -353,7 +373,7 @@ kbd { font: inherit; font-weight: 600; font-size: .8rem; display: inline-block; 
   #game.playing #scores canvas { width: 36px; height: 36px; }
   #game.playing .wins i { width: 14px; height: 14px; }
   #game.playing #timer { font-size: 1rem; }
-  #game.playing #timer::before { width: 23px; height: 23px; margin-right: 4px; }
+  #game.playing #timer::before { display: inline-block; width: 23px; height: 23px; margin-right: 4px; }
   #game.playing #note, #game.playing #drop-rule { font-size: .8rem; padding: 2px; text-align: center; }
 
   #joystick, #bomb {

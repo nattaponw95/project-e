@@ -8,32 +8,44 @@ const RELAX_MS = 0.5;
 
 /** Turns 20 uneven updates per second into smooth movement by drawing slightly in the past. */
 export class Timeline {
-  private snaps: Round[] = [];
+  private snaps: { round: Round; received: number }[] = [];
+  private presented?: Round;
   /** Local time of tick 0, judged by the update that arrived fastest. */
   private zero = 0;
 
   push(round: Round, now: number) {
-    const last = this.snaps.at(-1);
+    const last = this.latest();
     const zero = now - round.tick * TICK_MS;
     if (!last || round.tick < last.tick) {
       this.snaps = []; // a new round
+      this.presented = undefined;
       this.zero = zero;
     } else {
       this.zero = Math.min(zero, this.zero + RELAX_MS);
       if (round.tick === last.tick) this.snaps.pop(); // a disconnect can end a round without a new tick
     }
-    this.snaps.push(round);
+    this.snaps.push({ round, received: now });
     if (this.snaps.length > TICKS_PER_SECOND) this.snaps.shift();
   }
 
   latest() {
-    return this.snaps.at(-1);
+    return this.snaps.at(-1)?.round;
   }
 
-  at(now: number): Round | undefined {
+  at(now: number, onTick?: (round: Round, previous?: Round) => void): Round | undefined {
     const tick = (now - DELAY_MS - this.zero) / TICK_MS;
-    const i = Math.max(0, this.snaps.findLastIndex((s) => s.tick <= tick));
-    const a = this.snaps[i], b = this.snaps[i + 1];
+    const i = Math.max(0, this.snaps.findLastIndex((s) => s.round.tick <= tick));
+    const a = this.snaps[i]?.round, b = this.snaps[i + 1]?.round;
+    // Present each tick once. Ignore stale effects on tab restore, but keep fresh ones
+    // when the server jumps straight to sudden death after the last human dies.
+    if (onTick && a && a !== this.presented) {
+      for (let n = 0; n <= i; n++) {
+        const { round, received } = this.snaps[n]!;
+        if (this.presented && (round === this.presented || round.tick < this.presented.tick)) continue;
+        if (now - received < DELAY_MS + 250) onTick(round, this.presented);
+        this.presented = round;
+      }
+    }
     // The server stops ticking during the result banner. Finish the last blast locally.
     if (a?.over && tick > a.tick) {
       const elapsed = Math.floor(tick - a.tick);
